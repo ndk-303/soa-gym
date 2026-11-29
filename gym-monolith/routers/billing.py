@@ -1,10 +1,11 @@
 import hashlib
 import hmac
+import ipaddress
 import logging
 import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -80,13 +81,65 @@ def _signed_vnpay_params(request):
         return None
     items = [(key, value) for key, value in request.query_params.multi_items() if key.startswith("vnp_")]
     params = dict(items)
-    signature = params.pop("vnp_SecureHash", "")
+    signature = params.pop("vnp_SecureHash", "").strip().lower()
     params.pop("vnp_SecureHashType", None)
-    if len(dict(items)) != len(items) or not signature.isascii():
+    if len(dict(items)) != len(items) or not signature or not signature.isascii():
         return None
     if params.get("vnp_TmnCode") != settings.VNPAY_TMN_CODE:
         return None
-    return params if hmac.compare_digest(signature, _vnpay_signature(params)) else None
+    return params if hmac.compare_digest(signature, _vnpay_signature(params).lower()) else None
+
+
+def _extract_client_ipv4(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "")
+    candidates = [part.strip() for part in forwarded.split(",") if part.strip()]
+    if request.client and request.client.host:
+        candidates.append(request.client.host)
+    for candidate in candidates:
+        try:
+            addr = ipaddress.ip_address(candidate)
+            if isinstance(addr, ipaddress.IPv4Address):
+                return str(addr)
+        except ValueError:
+            continue
+    return "127.0.0.1"
+
+
+def _vnpay_result_redirect(status: str, **extra) -> RedirectResponse:
+    parts = urlsplit(settings.VNPAY_RESULT_URL)
+    query_items = dict(parse_qsl(parts.query, keep_blank_values=True))
+    query_items["vnpay_status"] = status
+    for key, value in extra.items():
+        if value not in (None, ""):
+            query_items[key] = str(value)
+    return RedirectResponse(
+        urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query_items), parts.fragment)),
+        status_code=303,
+    )
+
+
+def _settle_vnpay_attempt(db, attempt: VnpayAttempt, params: dict[str, str]) -> tuple[str, str, str]:
+    if params.get("vnp_Amount") != str(attempt.amount_minor):
+        return ("04", "Invalid amount", "invalid_amount")
+    if attempt.result is not None:
+        return ("02", "Transaction already confirmed", attempt.result)
+    invoice = db.get(Invoice, attempt.invoice_id)
+    success = (params.get("vnp_ResponseCode"), params.get("vnp_TransactionStatus")) == ("00", "00")
+    if success:
+        if invoice is None or invoice.status == "cancelled" or attempt.amount_minor != _minor(invoice.amount) - _minor(invoice.amount_paid):
+            return ("04", "Invoice balance changed", "balance_changed")
+        db.add(Payment(
+            invoice_id=invoice.id, amount=attempt.amount_minor / 100,
+            payment_method="vnpay", transaction_ref=attempt.reference, notes="VNPay",
+        ))
+        _set_paid_amount(db, invoice, _minor(invoice.amount_paid) + attempt.amount_minor)
+    attempt.result = "paid" if success else "failed"
+    try:
+        commit_or_raise(db)
+    except HTTPException:
+        logger.exception("Could not record VNPay transaction")
+        return ("99", "Temporary database error", "error")
+    return ("00", "Transaction recorded", attempt.result)
 
 
 @router.get("/invoices", tags=["Invoices"])
@@ -170,7 +223,7 @@ def create_vnpay_payment(request: Request, db: db_dependency, payment_request: V
     attempt = _active_attempt(db, invoice.id)
     if attempt is None:
         attempt = VnpayAttempt(
-            reference=uuid4().hex, invoice_id=invoice.id, amount_minor=remaining, created_at=int(time.time()),
+            reference=f"GYMM{uuid4().hex[:20]}", invoice_id=invoice.id, amount_minor=remaining, created_at=int(time.time()),
         )
         db.add(attempt)
         commit_or_raise(db)
@@ -186,7 +239,7 @@ def create_vnpay_payment(request: Request, db: db_dependency, payment_request: V
         "vnp_OrderType": settings.VNPAY_ORDER_TYPE,
         "vnp_Locale": "vn",
         "vnp_ReturnUrl": settings.VNPAY_RETURN_URL,
-        "vnp_IpAddr": request.client.host if request.client else "127.0.0.1",
+        "vnp_IpAddr": _extract_client_ipv4(request),
         "vnp_CreateDate": now.strftime("%Y%m%d%H%M%S"),
         "vnp_ExpireDate": (now + timedelta(seconds=PAYMENT_WINDOW)).strftime("%Y%m%d%H%M%S"),
     }
@@ -198,12 +251,29 @@ def create_vnpay_payment(request: Request, db: db_dependency, payment_request: V
 def vnpay_return(request: Request, db: db_dependency):
     params = _signed_vnpay_params(request)
     if params is None:
+        if settings.VNPAY_RESULT_URL:
+            return _vnpay_result_redirect("invalid_signature")
         raise HTTPException(status_code=400, detail="Invalid VNPay signature")
     attempt = db.get(VnpayAttempt, params.get("vnp_TxnRef", ""))
     if attempt is None:
+        if settings.VNPAY_RESULT_URL:
+            return _vnpay_result_redirect("not_found")
         raise HTTPException(status_code=404, detail="VNPay transaction not found")
+    rsp_code, _, outcome = _settle_vnpay_attempt(db, attempt, params)
     if settings.VNPAY_RESULT_URL:
-        return RedirectResponse(settings.VNPAY_RESULT_URL, status_code=303)
+        if outcome == "paid":
+            result_status = "success"
+        elif params.get("vnp_ResponseCode") == "24":
+            result_status = "cancelled"
+        elif rsp_code == "04":
+            result_status = outcome
+        else:
+            result_status = "failed"
+        return _vnpay_result_redirect(
+            result_status,
+            invoice_id=attempt.invoice_id,
+            code=params.get("vnp_ResponseCode", ""),
+        )
     return {"invoice_id": attempt.invoice_id, "status": attempt.result or "pending"}
 
 
@@ -215,27 +285,8 @@ def vnpay_ipn(request: Request, db: db_dependency):
     attempt = db.get(VnpayAttempt, params.get("vnp_TxnRef", ""))
     if attempt is None:
         return {"RspCode": "01", "Message": "Transaction not found"}
-    if params.get("vnp_Amount") != str(attempt.amount_minor):
-        return {"RspCode": "04", "Message": "Invalid amount"}
-    if attempt.result is not None:
-        return {"RspCode": "02", "Message": "Transaction already confirmed"}
-    invoice = db.get(Invoice, attempt.invoice_id)
-    success = (params.get("vnp_ResponseCode"), params.get("vnp_TransactionStatus")) == ("00", "00")
-    if success:
-        if invoice.status == "cancelled" or attempt.amount_minor != _minor(invoice.amount) - _minor(invoice.amount_paid):
-            return {"RspCode": "04", "Message": "Invoice balance changed"}
-        db.add(Payment(
-            invoice_id=invoice.id, amount=attempt.amount_minor / 100,
-            payment_method="vnpay", transaction_ref=attempt.reference, notes="VNPay",
-        ))
-        _set_paid_amount(db, invoice, _minor(invoice.amount_paid) + attempt.amount_minor)
-    attempt.result = "paid" if success else "failed"
-    try:
-        commit_or_raise(db)
-    except HTTPException:
-        logger.exception("Could not record VNPay IPN")
-        return {"RspCode": "99", "Message": "Temporary database error"}
-    return {"RspCode": "00", "Message": "Transaction recorded"}
+    rsp_code, message, _ = _settle_vnpay_attempt(db, attempt, params)
+    return {"RspCode": rsp_code, "Message": message}
 
 
 @router.get("/payments", tags=["Payments"])

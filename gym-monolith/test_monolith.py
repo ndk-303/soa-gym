@@ -208,9 +208,15 @@ def test_enrollment_activates_once_after_vnpay_ipn(client, auth_headers, monkeyp
     assert client.post("/api/members/me/enrollments", headers=member, json={"plan_id": 2}).json()["id"] == invoice["id"]
     assert client.get(f"/api/members/{profile['id']}", headers=member).json()["membership_plan_id"] is None
 
-    checkout = client.post("/api/payments/vnpay/create", headers=member, json={"invoice_id": invoice["id"]})
+    checkout = client.post(
+        "/api/payments/vnpay/create",
+        headers={**member, "X-Forwarded-For": "::1"},
+        json={"invoice_id": invoice["id"]},
+    )
     assert checkout.status_code == 200, checkout.text
     reference = checkout.json()["transaction_ref"]
+    assert reference.startswith("GYMM")
+    assert "vnp_IpAddr=127.0.0.1" in checkout.json()["payment_url"]
     retry = client.post("/api/payments/vnpay/create", headers=member, json={"invoice_id": invoice["id"]})
     assert retry.json()["transaction_ref"] == reference
     params = {
@@ -221,7 +227,6 @@ def test_enrollment_activates_once_after_vnpay_ipn(client, auth_headers, monkeyp
         "vnp_TransactionStatus": "00",
     }
     params["vnp_SecureHash"] = _vnpay_signature(params)
-    assert client.get("/api/payments/vnpay/return", params=params).json()["status"] == "pending"
     assert client.get("/api/payments/vnpay/ipn", params=params).json()["RspCode"] == "00"
     assert client.get("/api/payments/vnpay/ipn", params=params).json()["RspCode"] == "02"
     assert client.get("/api/payments/vnpay/return", params=params).json()["status"] == "paid"
@@ -229,6 +234,56 @@ def test_enrollment_activates_once_after_vnpay_ipn(client, auth_headers, monkeyp
     assert client.get("/api/auth/me", headers=member).json()["role"] == "member"
     payments = client.get("/api/payments", headers=member).json()
     assert len(payments) == 1 and payments[0]["invoice_id"] == invoice["id"]
+
+
+def test_vnpay_return_settles_on_localhost_and_redirects_status(client, auth_headers, monkeypatch):
+    monkeypatch.setattr(settings, "VNPAY_TMN_CODE", "LOCALTEST")
+    monkeypatch.setattr(settings, "VNPAY_HASH_SECRET", "checkout-integration-test-key")
+    monkeypatch.setattr(settings, "VNPAY_RESULT_URL", "")
+
+    # 1) Localhost return URL settles payment even without prior IPN, and handles uppercase hash
+    account = _new_account(client, auth_headers, "localhost-return@gym.com")
+    member = _login(client, account["email"])
+    profile = client.put("/api/members/me", headers=member).json()
+    invoice = client.post("/api/members/me/enrollments", headers=member, json={"plan_id": 2}).json()
+    reference = client.post("/api/payments/vnpay/create", headers=member, json={"invoice_id": invoice["id"]}).json()["transaction_ref"]
+
+    params = {
+        "vnp_TmnCode": settings.VNPAY_TMN_CODE,
+        "vnp_TxnRef": reference,
+        "vnp_Amount": str(int(invoice["amount"] * 100)),
+        "vnp_ResponseCode": "00",
+        "vnp_TransactionStatus": "00",
+    }
+    params["vnp_SecureHash"] = _vnpay_signature(params).upper()
+    ret = client.get("/api/payments/vnpay/return", params=params)
+    assert ret.status_code == 200
+    assert ret.json()["status"] == "paid"
+    assert client.get("/api/payments/vnpay/ipn", params=params).json()["RspCode"] == "02"
+    assert client.get(f"/api/members/{profile['id']}", headers=member).json()["membership_plan_id"] == 2
+    assert len(client.get("/api/payments", headers=member).json()) == 1
+
+    # 2) Cancelled checkout redirects with vnpay_status=cancelled and keeps invoice pending
+    monkeypatch.setattr(settings, "VNPAY_RESULT_URL", "http://localhost:5173/?tab=history")
+    cancel_acc = _new_account(client, auth_headers, "cancel-return@gym.com")
+    cancel_member = _login(client, cancel_acc["email"])
+    client.put("/api/members/me", headers=cancel_member)
+    cancel_inv = client.post("/api/members/me/enrollments", headers=cancel_member, json={"plan_id": 1}).json()
+    cancel_ref = client.post("/api/payments/vnpay/create", headers=cancel_member, json={"invoice_id": cancel_inv["id"]}).json()["transaction_ref"]
+    cancel_params = {
+        "vnp_TmnCode": settings.VNPAY_TMN_CODE,
+        "vnp_TxnRef": cancel_ref,
+        "vnp_Amount": str(int(cancel_inv["amount"] * 100)),
+        "vnp_ResponseCode": "24",
+        "vnp_TransactionStatus": "02",
+    }
+    cancel_params["vnp_SecureHash"] = _vnpay_signature(cancel_params)
+    redir = client.get("/api/payments/vnpay/return", params=cancel_params, follow_redirects=False)
+    assert redir.status_code == 303
+    location = redir.headers["location"]
+    assert "vnpay_status=cancelled" in location
+    assert f"invoice_id={cancel_inv['id']}" in location
+    assert client.get(f"/api/invoices/{cancel_inv['id']}", headers=cancel_member).json()["status"] == "pending"
 
 
 def test_attendance_delete_requires_administrator(client, auth_headers):

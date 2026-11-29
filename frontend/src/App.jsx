@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, lazy, Suspense } from 'react'
 import { AuthProvider, useAuth } from './context/AuthContext'
-import { ToastProvider } from './context/ToastContext'
+import { ToastProvider, useToast } from './context/ToastContext'
 import Navbar from './components/Navbar'
 import Sidebar from './components/Sidebar'
 import LoadingSpinner from './components/LoadingSpinner'
@@ -37,9 +37,13 @@ const TRAINER_TABS = ['dashboard', 'schedule', 'classes', 'trainees', 'attendanc
 
 function MainLayout() {
   const { isAuthenticated, isAdmin, isTrainer, user, refreshProfile } = useAuth()
+  const toast = useToast()
   const [activeTab, setActiveTab] = useState(() => {
-    const tab = new URLSearchParams(window.location.search).get('tab')
-    return !isAdmin && !isTrainer && tab === 'history' ? 'history' : 'dashboard'
+    const params = new URLSearchParams(window.location.search)
+    const tab = params.get('tab')
+    if (isAdmin && (tab === 'payments' || tab === 'history')) return 'payments'
+    if (!isAdmin && !isTrainer && tab === 'history') return 'history'
+    return 'dashboard'
   })
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [currentMember, setCurrentMember] = useState(null)
@@ -71,6 +75,36 @@ function MainLayout() {
   useEffect(() => {
     if (isAuthenticated) refreshProfile()
   }, [isAuthenticated, refreshProfile])
+
+  useEffect(() => {
+    if (!isAuthenticated) return
+    const params = new URLSearchParams(window.location.search)
+    const vnpayStatus = params.get('vnpay_status')
+    if (!vnpayStatus) return
+
+    const invoiceId = params.get('invoice_id')
+    const invoiceLabel = invoiceId ? ` cho hóa đơn #${invoiceId}` : ''
+    if (vnpayStatus === 'success') {
+      toast.success(`Thanh toán VNPay thành công${invoiceLabel}.`)
+      refreshProfile()
+      if (!isAdmin && !isTrainer) {
+        loadCurrentMember()
+      }
+    } else if (vnpayStatus === 'cancelled') {
+      toast.info(`Giao dịch VNPay${invoiceLabel} đã bị hủy.`)
+    } else if (vnpayStatus === 'invalid_signature') {
+      toast.error('Chữ ký phản hồi VNPay không hợp lệ.')
+    } else if (vnpayStatus === 'not_found') {
+      toast.error('Không tìm thấy giao dịch VNPay.')
+    } else {
+      const code = params.get('code')
+      toast.error(`Thanh toán VNPay không thành công${code ? ` (mã ${code})` : ''}.`)
+    }
+
+    ['vnpay_status', 'invoice_id', 'code', 'tab'].forEach((key) => params.delete(key))
+    const remaining = params.toString()
+    window.history.replaceState({}, '', remaining ? `${window.location.pathname}?${remaining}` : window.location.pathname)
+  }, [isAuthenticated, isAdmin, isTrainer, toast, refreshProfile, loadCurrentMember])
 
   // Redirect to dashboard if activeTab is not valid for current role
   useEffect(() => {
