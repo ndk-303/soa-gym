@@ -1,9 +1,6 @@
 import axios from 'axios'
 
-const API_BASE_URL = 'http://127.0.0.1:8000'
-
 const apiClient = axios.create({
-  baseURL: API_BASE_URL,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -42,74 +39,76 @@ export const authApi = {
 }
 
 export const usersApi = {
-  getAll: () => apiClient.get('/users'),
-  getById: (id) => apiClient.get(`/users/${id}`),
-  create: (data) => apiClient.post('/users', data),
-  update: (id, data) => apiClient.put(`/users/${id}`, data),
-  updateRole: (id, role) => apiClient.patch(`/users/${id}/role`, { role }),
-  delete: (id) => apiClient.delete(`/users/${id}`),
+  getAll: () => apiClient.get('/api/users'),
+  getById: (id) => apiClient.get(`/api/users/${id}`),
+  create: (data) => apiClient.post('/api/users', data),
+  update: (id, data) => apiClient.put(`/api/users/${id}`, data),
+  updateRole: (id, role) => apiClient.patch(`/api/users/${id}/role`, { role }),
+  delete: (id) => apiClient.delete(`/api/users/${id}`),
 }
 
 export const plansApi = {
-  getAll: () => apiClient.get('/membership-plans'),
-  getById: (id) => apiClient.get(`/membership-plans/${id}`),
-  create: (data) => apiClient.post('/membership-plans', data),
-  update: (id, data) => apiClient.put(`/membership-plans/${id}`, data),
-  delete: (id) => apiClient.delete(`/membership-plans/${id}`),
+  getAll: () => apiClient.get('/api/membership-plans'),
+  getById: (id) => apiClient.get(`/api/membership-plans/${id}`),
+  create: (data) => apiClient.post('/api/membership-plans', data),
+  update: (id, data) => apiClient.put(`/api/membership-plans/${id}`, data),
+  delete: (id) => apiClient.delete(`/api/membership-plans/${id}`),
 }
 
 export const membersApi = {
-  getAll: () => apiClient.get('/members'),
+  ensureOwnProfile: () => apiClient.put('/api/members/me'),
+  enroll: (planId) => apiClient.post('/api/members/me/enrollments', { plan_id: planId }),
+  getAll: () => apiClient.get('/api/members'),
   getDetailed: () => apiClient.get('/api/composite/members'),
-  getById: (id) => apiClient.get(`/members/${id}`),
-  create: (data) => apiClient.post('/members', data),
-  update: (id, data) => apiClient.put(`/members/${id}`, data),
-  delete: (id) => apiClient.delete(`/members/${id}`),
+  getById: (id) => apiClient.get(`/api/members/${id}`),
+  create: (data) => apiClient.post('/api/members', data),
+  update: (id, data) => apiClient.put(`/api/members/${id}`, data),
+  delete: (id) => apiClient.delete(`/api/members/${id}`),
 }
 
 export const classesApi = {
-  getAll: () => apiClient.get('/gym-classes'),
+  getAll: () => apiClient.get('/api/gym-classes'),
   getDetailed: () => apiClient.get('/api/composite/classes'),
-  getById: (id) => apiClient.get(`/gym-classes/${id}`),
-  create: (data) => apiClient.post('/gym-classes', data),
-  update: (id, data) => apiClient.put(`/gym-classes/${id}`, data),
-  delete: (id) => apiClient.delete(`/gym-classes/${id}`),
+  getById: (id) => apiClient.get(`/api/gym-classes/${id}`),
+  create: (data) => apiClient.post('/api/gym-classes', data),
+  update: (id, data) => apiClient.put(`/api/gym-classes/${id}`, data),
+  delete: (id) => apiClient.delete(`/api/gym-classes/${id}`),
 }
 
 export const slotsApi = {
-  getAll: () => apiClient.get('/class-slots'),
+  getAll: () => apiClient.get('/api/class-slots'),
   getDetailed: () => apiClient.get('/api/composite/slots'),
-  getById: (id) => apiClient.get(`/class-slots/${id}`),
-  create: (data) => apiClient.post('/class-slots', data),
-  update: (id, data) => apiClient.put(`/class-slots/${id}`, data),
-  delete: (id) => apiClient.delete(`/class-slots/${id}`),
+  getById: (id) => apiClient.get(`/api/class-slots/${id}`),
+  create: (data) => apiClient.post('/api/class-slots', data),
+  update: (id, data) => apiClient.put(`/api/class-slots/${id}`, data),
+  delete: (id) => apiClient.delete(`/api/class-slots/${id}`),
 }
 
 export const bookingsApi = {
-  getAll: () => apiClient.get('/bookings'),
+  getAll: () => apiClient.get('/api/bookings'),
   getDetailed: () => apiClient.get('/api/composite/bookings'),
-  getById: (id) => apiClient.get(`/bookings/${id}`),
-  create: (data) => apiClient.post('/bookings', data),
-  update: (id, data) => apiClient.put(`/bookings/${id}`, data),
-  delete: (id) => apiClient.delete(`/bookings/${id}`),
+  getById: (id) => apiClient.get(`/api/bookings/${id}`),
+  create: (data) => apiClient.post('/api/bookings', data),
+  update: (id, data) => apiClient.put(`/api/bookings/${id}`, data),
+  delete: (id) => apiClient.delete(`/api/bookings/${id}`),
 }
 
 export const invoicesApi = {
-  getAll: () => apiClient.get('/invoices'),
+  getAll: () => apiClient.get('/api/invoices'),
   getDetailed: () => apiClient.get('/api/composite/invoices'),
-  getById: (id) => apiClient.get(`/invoices/${id}`),
-  create: (data) => apiClient.post('/invoices', data),
-  update: (id, data) => apiClient.put(`/invoices/${id}`, data),
-  delete: (id) => apiClient.delete(`/invoices/${id}`),
+  getById: (id) => apiClient.get(`/api/invoices/${id}`),
+  create: (data) => apiClient.post('/api/invoices', data),
+  update: (id, data) => apiClient.put(`/api/invoices/${id}`, data),
+  delete: (id) => apiClient.delete(`/api/invoices/${id}`),
 }
 
 export const paymentsApi = {
-  getAll: () => apiClient.get('/payments'),
+  getAll: () => apiClient.get('/api/payments'),
   getDetailed: () => apiClient.get('/api/composite/payments'),
-  getById: (id) => apiClient.get(`/payments/${id}`),
-  create: (data) => apiClient.post('/payments', data),
-  update: (id, data) => apiClient.put(`/payments/${id}`, data),
-  delete: (id) => apiClient.delete(`/payments/${id}`),
+  getById: (id) => apiClient.get(`/api/payments/${id}`),
+  create: (data) => apiClient.post('/api/payments', data),
+  update: (id, data) => apiClient.put(`/api/payments/${id}`, data),
+  delete: (id) => apiClient.delete(`/api/payments/${id}`),
 }
 
 export const vnpayApi = {
@@ -117,12 +116,12 @@ export const vnpayApi = {
 }
 
 export const attendanceApi = {
-  getAll: () => apiClient.get('/attendance'),
+  getAll: () => apiClient.get('/api/attendance'),
   getDetailed: () => apiClient.get('/api/composite/attendance'),
-  getById: (id) => apiClient.get(`/attendance/${id}`),
-  create: (data) => apiClient.post('/attendance', data),
-  update: (id, data) => apiClient.put(`/attendance/${id}`, data),
-  delete: (id) => apiClient.delete(`/attendance/${id}`),
+  getById: (id) => apiClient.get(`/api/attendance/${id}`),
+  create: (data) => apiClient.post('/api/attendance', data),
+  update: (id, data) => apiClient.put(`/api/attendance/${id}`, data),
+  delete: (id) => apiClient.delete(`/api/attendance/${id}`),
 }
 
 export const compositeApi = {

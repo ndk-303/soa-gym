@@ -318,8 +318,7 @@ export default function InvoicesPage() {
                   step="1000"
                   className="form-control"
                   value={formData.amount_paid}
-                  onChange={(e) => setFormData({ ...formData, amount_paid: e.target.value })}
-                  required
+                  readOnly
                 />
               </div>
             </div>
@@ -330,6 +329,7 @@ export default function InvoicesPage() {
                 className="form-select"
                 value={formData.status}
                 onChange={(e) => setFormData({ ...formData, status: e.target.value })}
+                disabled={Number(formData.amount_paid) > 0}
               >
                 <option value="pending">Chờ thanh toán</option>
                 <option value="partially_paid">Thanh toán một phần</option>

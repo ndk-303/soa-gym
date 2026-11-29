@@ -1,6 +1,6 @@
 # SOA Gym Center - Frontend (React + Bootstrap)
 
-Giao diện quản lý phòng tập Gym - Dự án kiến trúc hướng dịch vụ (SOA - Giữa kỳ).
+Giao diện quản lý phòng tập Gym kết nối với backend FastAPI trong `gym-monolith`.
 
 ## 🚀 Công nghệ sử dụng
 - **React 19**
@@ -30,7 +30,7 @@ frontend/
 │   │   ├── InvoicesPage.jsx# Quản lý hóa đơn
 │   │   └── PaymentsPage.jsx# Quản lý thanh toán
 │   ├── services/
-│   │   └── api.js          # API Client kết nối http://127.0.0.1:8000
+│   │   └── api.js          # API client gọi /api qua proxy
 │   ├── App.jsx             # Component chính điều phối tab & layout
 │   ├── index.css           # Custom styling
 │   └── main.jsx            # Entry point với Bootstrap CSS
@@ -43,14 +43,20 @@ frontend/
 
 ### 1. Khởi động Backend trước:
 ```bash
-cd soa-gym-gk/gym-models
-uvicorn main:app --reload --port 8000
+cd gym-monolith
+python -m pip install -r requirements.txt
+python -m uvicorn main:app --reload --port 8000
 ```
 Backend API docs: http://127.0.0.1:8000/docs
 
 ### 2. Khởi động Frontend:
 ```bash
-cd soa-gym-gk/frontend
+cd frontend
+npm ci
 npm run dev
 ```
 Truy cập: `http://localhost:5173`
+
+Xem [README ở thư mục gốc](../README.md) để cấu hình tài khoản, SQLite và VNPay.
+
+Nếu chạy riêng frontend bằng Dockerfile trong thư mục này, proxy Nginx sẽ gọi cổng 8000 trên máy host qua `host.docker.internal`. Khởi động backend Python với `--host 0.0.0.0` để container truy cập được. Trên Linux, có thể cần thêm `--add-host=host.docker.internal:host-gateway` khi chạy container.

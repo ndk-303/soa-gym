@@ -1,37 +1,45 @@
 import { useState, useEffect, useCallback } from 'react'
-import { invoicesApi } from '../../services/api'
+import { invoicesApi, vnpayApi } from '../../services/api'
 import LoadingSpinner from '../../components/LoadingSpinner'
 import StatusBadge from '../../components/StatusBadge'
 import { formatVnd, formatDateTime } from '../../components/managementUtils'
 
 export default function MemberHistoryPage({ currentMember }) {
+  const memberId = currentMember?.id
   const [invoices, setInvoices] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const [paying, setPaying] = useState(false)
 
   const fetchInvoices = useCallback(async () => {
-    if (!currentMember?.id) return
+    if (!memberId) return
     setLoading(true)
     setError(null)
     try {
       const res = await invoicesApi.getAll()
-      const allInvoices = res.data || []
-      // Filter invoices strictly for current member
-      const memberInvoices = allInvoices.filter(
-        (inv) => String(inv.member_id) === String(currentMember.id)
-      )
-      // Sort most recent first
-      setInvoices(memberInvoices.sort((a, b) => b.id - a.id))
+      setInvoices((res.data || []).sort((a, b) => b.id - a.id))
     } catch {
       setError('Lỗi khi tải lịch sử giao dịch')
     } finally {
       setLoading(false)
     }
-  }, [currentMember?.id])
+  }, [memberId])
 
   useEffect(() => {
     fetchInvoices()
   }, [fetchInvoices])
+
+  const payInvoice = async (id) => {
+    setPaying(true)
+    setError(null)
+    try {
+      const { data } = await vnpayApi.createPaymentUrl(id)
+      window.location.assign(data.payment_url)
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Không mở được trang thanh toán VNPay')
+      setPaying(false)
+    }
+  }
 
   const totalSpent = invoices
     .filter((inv) => inv.status === 'paid')
@@ -81,7 +89,7 @@ export default function MemberHistoryPage({ currentMember }) {
         </div>
       </div>
 
-      {loading ? (
+      {memberId && loading ? (
         <LoadingSpinner message="Đang tải lịch sử giao dịch..." />
       ) : invoices.length === 0 ? (
         <div className="management-empty">
@@ -121,6 +129,16 @@ export default function MemberHistoryPage({ currentMember }) {
                     </td>
                     <td>
                       <StatusBadge status={inv.status} />
+                      {['pending', 'partially_paid'].includes(inv.status) && (
+                        <button
+                          className="management-secondary-button mt-2"
+                          type="button"
+                          disabled={paying}
+                          onClick={() => payInvoice(inv.id)}
+                        >
+                          Thanh toán VNPay
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}

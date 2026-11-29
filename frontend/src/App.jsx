@@ -36,28 +36,41 @@ const MEMBER_TABS = ['dashboard', 'plans', 'classes', 'history']
 const TRAINER_TABS = ['dashboard', 'schedule', 'classes', 'trainees', 'attendance']
 
 function MainLayout() {
-  const { isAuthenticated, isAdmin, isTrainer, user } = useAuth()
-  const [activeTab, setActiveTab] = useState('dashboard')
+  const { isAuthenticated, isAdmin, isTrainer, user, refreshProfile } = useAuth()
+  const [activeTab, setActiveTab] = useState(() => {
+    const tab = new URLSearchParams(window.location.search).get('tab')
+    return !isAdmin && !isTrainer && tab === 'history' ? 'history' : 'dashboard'
+  })
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [currentMember, setCurrentMember] = useState(null)
   const [memberLoading, setMemberLoading] = useState(false)
+  const [memberError, setMemberError] = useState(false)
+  const memberUserId = user?.id
 
   const loadCurrentMember = useCallback(async () => {
-    if (!user) return
+    if (!memberUserId) return
     setMemberLoading(true)
+    setMemberError(false)
     try {
-      const member = await resolveCurrentMember(user)
+      const member = await resolveCurrentMember()
       setCurrentMember(member)
+    } catch {
+      setCurrentMember(null)
+      setMemberError(true)
     } finally {
       setMemberLoading(false)
     }
-  }, [user])
+  }, [memberUserId])
 
   useEffect(() => {
     if (isAuthenticated && !isAdmin && !isTrainer) {
       loadCurrentMember()
     }
   }, [isAuthenticated, isAdmin, isTrainer, loadCurrentMember])
+
+  useEffect(() => {
+    if (isAuthenticated) refreshProfile()
+  }, [isAuthenticated, refreshProfile])
 
   // Redirect to dashboard if activeTab is not valid for current role
   useEffect(() => {
@@ -104,6 +117,16 @@ function MainLayout() {
 
     // Member Portal rendering
     if (!isAdmin) {
+      if (memberError) {
+        return (
+          <div className="management-error" role="alert">
+            Không tải được hồ sơ hội viên.
+            <button type="button" className="management-secondary-button" onClick={loadCurrentMember}>
+              Thử lại
+            </button>
+          </div>
+        )
+      }
       switch (activeTab) {
         case 'dashboard':
           return (
@@ -118,7 +141,6 @@ function MainLayout() {
           return (
             <MemberPlansPage
               currentMember={currentMember}
-              onMemberRefresh={loadCurrentMember}
               onTabChange={handleTabChange}
             />
           )

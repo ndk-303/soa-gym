@@ -1,4 +1,4 @@
-import { createContext, useContext, useState } from 'react'
+import { createContext, useContext, useState, useCallback } from 'react'
 import { authApi } from '../services/api'
 
 const AuthContext = createContext(null)
@@ -32,14 +32,14 @@ export function AuthProvider({ children }) {
     }
   }
 
-  const logout = () => {
+  const logout = useCallback(() => {
     localStorage.removeItem('gym_token')
     localStorage.removeItem('gym_user')
     setToken(null)
     setUser(null)
-  }
+  }, [])
 
-  const updateUserSession = (updatedUser, newToken) => {
+  const updateUserSession = useCallback((updatedUser, newToken) => {
     if (updatedUser) {
       setUser((prev) => {
         const merged = { ...prev, ...updatedUser }
@@ -51,18 +51,18 @@ export function AuthProvider({ children }) {
       localStorage.setItem('gym_token', newToken)
       setToken(newToken)
     }
-  }
+  }, [])
 
-  const refreshProfile = async () => {
+  const refreshProfile = useCallback(async () => {
     try {
       const res = await authApi.getMe()
       if (res.data) {
         updateUserSession(res.data)
       }
     } catch (err) {
-      console.warn('Failed to refresh user profile:', err)
+      if (err.response?.status === 401) logout()
     }
-  }
+  }, [logout, updateUserSession])
 
   const isAuthenticated = Boolean(token && user)
   const isAdmin = user?.role === 'admin'

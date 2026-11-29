@@ -11,7 +11,6 @@ export default function MemberClassesPage({ currentMember }) {
   const [activeTab, setActiveTab] = useState('explore') // 'explore' | 'my-classes'
   const [classes, setClasses] = useState([])
   const [slots, setSlots] = useState([])
-  const [allBookings, setAllBookings] = useState([])
   const [myBookings, setMyBookings] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -45,7 +44,6 @@ export default function MemberClassesPage({ currentMember }) {
 
       setClasses(classesData)
       setSlots(slotsData)
-      setAllBookings(bookingsData)
 
       // Filter bookings for current member
       const memberBookings = bookingsData.filter(
@@ -69,13 +67,14 @@ export default function MemberClassesPage({ currentMember }) {
     setActionError(null)
     setActionSuccess(null)
     try {
-      await bookingsApi.create({
+      const { data } = await bookingsApi.create({
         member_id: memberId,
         slot_id: Number(slotId),
         status: 'confirmed',
       })
-      setActionSuccess('Đặt chỗ ca tập thành công!')
-      toast.success('Đặt chỗ ca tập thành công!')
+      const message = data.status === 'waitlisted' ? 'Đã vào hàng chờ ca tập' : 'Đặt chỗ ca tập thành công!'
+      setActionSuccess(message)
+      toast.success(message)
       await fetchData()
       setTimeout(() => setActionSuccess(null), 3000)
     } catch (err) {
@@ -118,18 +117,7 @@ export default function MemberClassesPage({ currentMember }) {
   const slotMap = Object.fromEntries(slots.map((s) => [s.id, s]))
 
   // Set of slot_ids currently booked by this member
-  const bookedSlotIds = new Set(myBookings.map((b) => Number(b.slot_id)))
-
-  // The booking service is the source of truth for occupied seats. The
-  // denormalized current_bookings value on a slot may be stale after a
-  // booking is created or cancelled.
-  const bookingCountBySlot = allBookings.reduce((counts, booking) => {
-    if (booking.status !== 'cancelled') {
-      const slotId = Number(booking.slot_id)
-      counts[slotId] = (counts[slotId] || 0) + 1
-    }
-    return counts
-  }, {})
+  const bookedSlotIds = new Set(myBookings.filter((booking) => booking.status !== 'cancelled').map((b) => Number(b.slot_id)))
 
   const filteredClasses = useMemo(() => {
     const q = searchTerm.trim().toLowerCase()
@@ -301,7 +289,7 @@ export default function MemberClassesPage({ currentMember }) {
                       <div className="d-flex flex-column gap-2 mb-3">
                         {classSlots.map((s) => {
                           const isBooked = bookedSlotIds.has(Number(s.id))
-                          const currentBookings = bookingCountBySlot[Number(s.id)] || 0
+                          const currentBookings = s.current_bookings ?? 0
                           const isFull = currentBookings >= s.max_capacity
                           const schedule = formatSchedule(s.start_time)
                           const capacityPct = Math.min(100, Math.round((currentBookings / (s.max_capacity || 1)) * 100))
@@ -324,10 +312,6 @@ export default function MemberClassesPage({ currentMember }) {
                                   <span className="semantic-badge is-success">
                                     <i className="bi bi-check2 me-1"></i> Đã đặt
                                   </span>
-                                ) : isFull ? (
-                                  <span className="semantic-badge is-danger">
-                                    Hết chỗ
-                                  </span>
                                 ) : (
                                   <button
                                     type="button"
@@ -336,7 +320,7 @@ export default function MemberClassesPage({ currentMember }) {
                                     disabled={bookingSlotId === s.id}
                                     onClick={() => handleBookSlot(s.id)}
                                   >
-                                    {bookingSlotId === s.id ? 'Đang đặt...' : 'Đặt chỗ'}
+                                    {bookingSlotId === s.id ? 'Đang đặt...' : (isFull ? 'Vào hàng chờ' : 'Đặt chỗ')}
                                   </button>
                                 )}
                               </div>
