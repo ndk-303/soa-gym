@@ -38,3 +38,4 @@ class Payment_Request(BaseModel):
 
 class Vnpay_Create_Request(BaseModel):
     invoice_id: int = Field(gt=0)
+    amount: Optional[float] = Field(default=None, gt=0, lt=100000000)

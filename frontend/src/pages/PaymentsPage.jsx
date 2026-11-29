@@ -110,7 +110,7 @@ export default function PaymentsPage() {
 
     try {
       if (!editingId && formData.payment_method === 'vnpay') {
-        const response = await vnpayApi.createPaymentUrl(Number(formData.invoice_id))
+        const response = await vnpayApi.createPaymentUrl(Number(formData.invoice_id), Number(formData.amount))
         window.location.assign(response.data.payment_url)
         return
       }

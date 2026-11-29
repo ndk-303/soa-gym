@@ -216,3 +216,27 @@ def test_composite_slots_endpoint():
         data = res.json()
         assert len(data) == 1
         assert data[0]["class"]["name"] == "Boxing Doi Khang"
+
+
+def test_vnpay_gateway_routing_and_auth():
+    from main import is_public_path
+
+    assert is_public_path("GET", "/payments/vnpay/return", "api/payments/vnpay/return") is True
+    assert is_public_path("POST", "/payments/vnpay/create", "api/payments/vnpay/create") is False
+    assert match_service_url("/api/payments/vnpay/create") == ("http://127.0.0.1:8005", "/payments/vnpay/create")
+    assert match_service_url("/api/payments/vnpay/return") == ("http://127.0.0.1:8005", "/payments/vnpay/return")
+
+    # /api/payments/vnpay/create requires auth
+    unauth = client.post("/api/payments/vnpay/create", json={"invoice_id": 1})
+    assert unauth.status_code == 401
+
+    # /api/payments/vnpay/return is public and forwards 302 redirect cleanly
+    mock_resp = httpx.Response(
+        status_code=302,
+        headers={"location": "http://localhost:5173/?tab=payments&vnpay_status=success&invoice_id=1"},
+        content=b"",
+    )
+    with patch("httpx.AsyncClient.request", new=AsyncMock(return_value=mock_resp)):
+        res = client.get("/api/payments/vnpay/return?vnp_ResponseCode=00", follow_redirects=False)
+        assert res.status_code == 302
+        assert "vnpay_status=success" in res.headers["location"]

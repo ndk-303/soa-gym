@@ -1,6 +1,6 @@
-import { useState, useEffect, useCallback, lazy, Suspense } from 'react'
+import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react'
 import { AuthProvider, useAuth } from './context/AuthContext'
-import { ToastProvider } from './context/ToastContext'
+import { ToastProvider, useToast } from './context/ToastContext'
 import Navbar from './components/Navbar'
 import Sidebar from './components/Sidebar'
 import LoadingSpinner from './components/LoadingSpinner'
@@ -37,10 +37,37 @@ const TRAINER_TABS = ['dashboard', 'schedule', 'classes', 'trainees', 'attendanc
 
 function MainLayout() {
   const { isAuthenticated, isAdmin, isTrainer, user } = useAuth()
-  const [activeTab, setActiveTab] = useState('dashboard')
+  const toast = useToast()
+  const toastRef = useRef(toast)
+  toastRef.current = toast
+  const [activeTab, setActiveTab] = useState(() => {
+    const params = new URLSearchParams(window.location.search)
+    return params.get('tab') || 'dashboard'
+  })
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [currentMember, setCurrentMember] = useState(null)
   const [memberLoading, setMemberLoading] = useState(false)
+
+  // Handle VNPay Sandbox redirect result once authenticated
+  useEffect(() => {
+    if (!isAuthenticated) return
+    const params = new URLSearchParams(window.location.search)
+    const vnpayStatus = params.get('vnpay_status')
+    if (!vnpayStatus) return
+
+    const invId = params.get('invoice_id')
+    const code = params.get('code')
+    if (vnpayStatus === 'success') {
+      toastRef.current.success(invId ? `Thanh toán VNPay thành công cho Hóa đơn #${invId}!` : 'Thanh toán VNPay thành công!')
+    } else if (vnpayStatus === 'invalid_signature') {
+      toastRef.current.error('Chữ ký xác thực VNPay không hợp lệ, giao dịch không được ghi nhận.')
+    } else if (code === '24') {
+      toastRef.current.error('Giao dịch thanh toán VNPay đã bị hủy.')
+    } else {
+      toastRef.current.error(`Thanh toán VNPay không thành công (Mã lỗi: ${code || '99'}).`)
+    }
+    window.history.replaceState({}, '', window.location.pathname)
+  }, [isAuthenticated])
 
   const loadCurrentMember = useCallback(async () => {
     if (!user) return
@@ -59,12 +86,12 @@ function MainLayout() {
     }
   }, [isAuthenticated, isAdmin, isTrainer, loadCurrentMember])
 
-  // Redirect to dashboard if activeTab is not valid for current role
+  // Redirect to valid tab for current role (map VNPay return 'payments' -> 'history' for members)
   useEffect(() => {
     if (isTrainer && !TRAINER_TABS.includes(activeTab)) {
       setActiveTab('dashboard')
     } else if (!isAdmin && !isTrainer && !MEMBER_TABS.includes(activeTab)) {
-      setActiveTab('dashboard')
+      setActiveTab(activeTab === 'payments' ? 'history' : 'dashboard')
     }
   }, [isAdmin, isTrainer, activeTab])
 

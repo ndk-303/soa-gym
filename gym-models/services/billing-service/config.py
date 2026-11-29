@@ -28,6 +28,7 @@ class BillingSettings(BaseSettings):
     VNPAY_HASH_SECRET: str = ""
     VNPAY_RETURN_URL: str = "http://localhost:8000/api/payments/vnpay/return"
     VNPAY_ORDER_TYPE: str = "other"
+    FRONTEND_URL: str = "http://localhost:5173"
 
     model_config = SettingsConfigDict(
         env_file=ENV_FILE,

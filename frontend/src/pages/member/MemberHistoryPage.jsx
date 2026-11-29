@@ -1,13 +1,29 @@
 import { useState, useEffect, useCallback } from 'react'
-import { invoicesApi } from '../../services/api'
+import { invoicesApi, vnpayApi } from '../../services/api'
 import LoadingSpinner from '../../components/LoadingSpinner'
 import StatusBadge from '../../components/StatusBadge'
 import { formatVnd, formatDateTime } from '../../components/managementUtils'
+import { useToast } from '../../context/ToastContext'
 
 export default function MemberHistoryPage({ currentMember }) {
+  const toast = useToast()
   const [invoices, setInvoices] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const [payingInvoiceId, setPayingInvoiceId] = useState(null)
+
+  const handlePayWithVnpay = async (inv) => {
+    const remaining = Math.max(0, Number(inv.amount || 0) - Number(inv.amount_paid || 0))
+    if (remaining <= 0) return
+    setPayingInvoiceId(inv.id)
+    try {
+      const res = await vnpayApi.createPaymentUrl(inv.id, remaining)
+      window.location.assign(res.data.payment_url)
+    } catch (err) {
+      toast.error(err.response?.data?.detail || err.message || 'Không thể khởi tạo thanh toán VNPay')
+      setPayingInvoiceId(null)
+    }
+  }
 
   const fetchInvoices = useCallback(async () => {
     if (!currentMember?.id) return
@@ -94,36 +110,57 @@ export default function MemberHistoryPage({ currentMember }) {
             <table className="management-table">
               <thead>
                 <tr>
-                  <th style={{ width: '15%' }}>Mã hóa đơn</th>
-                  <th style={{ width: '30%' }}>Khoản mục</th>
-                  <th style={{ width: '18%' }}>Số tiền</th>
-                  <th style={{ width: '18%' }}>Đã thanh toán</th>
-                  <th style={{ width: '19%' }}>Trạng thái</th>
+                  <th style={{ width: '13%' }}>Mã hóa đơn</th>
+                  <th style={{ width: '25%' }}>Khoản mục</th>
+                  <th style={{ width: '16%' }}>Số tiền</th>
+                  <th style={{ width: '16%' }}>Đã thanh toán</th>
+                  <th style={{ width: '15%' }}>Trạng thái</th>
+                  <th style={{ width: '15%', textAlign: 'center' }}>Hành động</th>
                 </tr>
               </thead>
               <tbody>
-                {invoices.map((inv) => (
-                  <tr key={inv.id}>
-                    <td>
-                      <span className="technical-id">#HĐ-{inv.id}</span>
-                    </td>
-                    <td>
-                      <div className="primary-cell">Phí dịch vụ phòng gym</div>
-                      <div className="secondary-cell">
-                        {inv.created_at ? formatDateTime(inv.created_at) : 'Ghi nhận từ hệ thống'}
-                      </div>
-                    </td>
-                    <td>
-                      <span className="money">{formatVnd(inv.amount)}</span>
-                    </td>
-                    <td>
-                      <span className="money is-success">{formatVnd(inv.amount_paid || (inv.status === 'paid' ? inv.amount : 0))}</span>
-                    </td>
-                    <td>
-                      <StatusBadge status={inv.status} />
-                    </td>
-                  </tr>
-                ))}
+                {invoices.map((inv) => {
+                  const remaining = Math.max(0, Number(inv.amount || 0) - Number(inv.amount_paid || 0))
+                  const canPayOnline = inv.status !== 'paid' && inv.status !== 'cancelled' && remaining > 0
+                  return (
+                    <tr key={inv.id}>
+                      <td>
+                        <span className="technical-id">#HĐ-{inv.id}</span>
+                      </td>
+                      <td>
+                        <div className="primary-cell">Phí dịch vụ phòng gym</div>
+                        <div className="secondary-cell">
+                          {inv.created_at ? formatDateTime(inv.created_at) : 'Ghi nhận từ hệ thống'}
+                        </div>
+                      </td>
+                      <td>
+                        <span className="money">{formatVnd(inv.amount)}</span>
+                      </td>
+                      <td>
+                        <span className="money is-success">{formatVnd(inv.amount_paid || (inv.status === 'paid' ? inv.amount : 0))}</span>
+                      </td>
+                      <td>
+                        <StatusBadge status={inv.status} />
+                      </td>
+                      <td style={{ textAlign: 'center' }}>
+                        {canPayOnline ? (
+                          <button
+                            type="button"
+                            className="management-primary-button"
+                            style={{ padding: '4px 10px', minHeight: '30px', fontSize: '12.5px' }}
+                            onClick={() => handlePayWithVnpay(inv)}
+                            disabled={payingInvoiceId === inv.id}
+                          >
+                            <i className="bi bi-credit-card"></i>
+                            {payingInvoiceId === inv.id ? 'Đang chuyển...' : 'VNPay'}
+                          </button>
+                        ) : (
+                          <span className="text-muted small">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>

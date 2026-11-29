@@ -113,7 +113,11 @@ export const paymentsApi = {
 }
 
 export const vnpayApi = {
-  createPaymentUrl: (invoiceId) => apiClient.post('/api/payments/vnpay/create', { invoice_id: invoiceId }),
+  createPaymentUrl: (invoiceId, amount) =>
+    apiClient.post(
+      '/api/payments/vnpay/create',
+      amount ? { invoice_id: invoiceId, amount } : { invoice_id: invoiceId }
+    ),
 }
 
 export const attendanceApi = {

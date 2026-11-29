@@ -2,12 +2,15 @@ import sys
 import os
 import hashlib
 import hmac
+import ipaddress
 import threading
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
 from urllib.parse import urlencode
 from fastapi import FastAPI, HTTPException, Depends, Request
+from fastapi.responses import RedirectResponse
 from starlette import status
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -78,7 +81,12 @@ def _recalculate_invoice_in_tx(db: Session, invoice_id: int):
 
 
 def _vnpay_query_string(params: dict[str, str]) -> str:
-    return urlencode(sorted(params.items()))
+    filtered = {
+        k: str(v)
+        for k, v in params.items()
+        if k not in ("vnp_SecureHash", "vnp_SecureHashType") and v is not None and str(v) != ""
+    }
+    return urlencode(sorted(filtered.items()))
 
 
 def _vnpay_signature(params: dict[str, str]) -> str:
@@ -94,8 +102,32 @@ def _validate_vnpay_settings() -> None:
     if not settings.VNPAY_TMN_CODE or not settings.VNPAY_HASH_SECRET:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="VNPay Sandbox chưa được cấu hình",
+            detail="VNPay Sandbox chưa được cấu hình trong .env",
         )
+
+
+def _extract_client_ipv4(request: Request) -> str:
+    """VNPay Sandbox rejects IPv6 addresses like ::1; normalize to IPv4."""
+    forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    candidate = forwarded or (request.client.host if request.client else "127.0.0.1")
+    try:
+        ipaddress.IPv4Address(candidate)
+        return candidate
+    except ValueError:
+        return "127.0.0.1"
+
+
+def _parse_invoice_id_from_txn_ref(transaction_ref: str) -> int:
+    if transaction_ref.startswith("GYM_"):
+        return int(transaction_ref.split("_")[1])
+    if transaction_ref.startswith("GYM") and "T" in transaction_ref:
+        return int(transaction_ref[3:].split("T", 1)[0])
+    return int(transaction_ref.split("_", 1)[0])
+
+
+def _frontend_redirect_url(**params) -> str:
+    base = settings.FRONTEND_URL.rstrip("/")
+    return f"{base}/?{urlencode(params)}"
 
 
 @app.on_event("startup")
@@ -205,24 +237,36 @@ def create_vnpay_payment(
     if invoice.status in ("cancelled", "paid"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invoice is not payable",
+            detail="Hóa đơn đã thanh toán hoặc đã bị hủy",
         )
 
     remaining_amount = round(float(invoice.amount or 0) - float(invoice.amount_paid or 0), 2)
     if remaining_amount <= 0:
-        raise HTTPException(status_code=400, detail="Invoice has no remaining balance")
+        raise HTTPException(status_code=400, detail="Hóa đơn không còn dư nợ cần thanh toán")
 
-    transaction_ref = f"{invoice.id}_{int(time.time())}"
-    client_ip = request.client.host if request.client else "127.0.0.1"
+    pay_amount = (
+        round(float(payment_request.amount), 2)
+        if payment_request.amount is not None
+        else remaining_amount
+    )
+    if pay_amount > remaining_amount:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Số tiền thanh toán không được vượt quá số tiền còn thiếu của hóa đơn",
+        )
+
+    # Prefix with 'GYM' + timestamp + random hex so vnp_TxnRef never collides with other projects sharing TMN_CODE
+    transaction_ref = f"GYM{invoice.id}T{int(time.time())}{uuid.uuid4().hex[:4].upper()}"
+    client_ip = _extract_client_ipv4(request)
     now = datetime.now(timezone.utc) + timedelta(hours=7)
     params = {
         "vnp_Version": "2.1.0",
         "vnp_Command": "pay",
         "vnp_TmnCode": settings.VNPAY_TMN_CODE,
-        "vnp_Amount": str(int(round(remaining_amount * 100))),
+        "vnp_Amount": str(int(round(pay_amount * 100))),
         "vnp_CurrCode": "VND",
         "vnp_TxnRef": transaction_ref,
-        "vnp_OrderInfo": f"Thanh toan hoa don {invoice.id}",
+        "vnp_OrderInfo": f"Thanh toan hoa don GYM {invoice.id}",
         "vnp_OrderType": settings.VNPAY_ORDER_TYPE,
         "vnp_Locale": "vn",
         "vnp_ReturnUrl": settings.VNPAY_RETURN_URL,
@@ -230,53 +274,105 @@ def create_vnpay_payment(
         "vnp_CreateDate": now.strftime("%Y%m%d%H%M%S"),
         "vnp_ExpireDate": (now + timedelta(minutes=15)).strftime("%Y%m%d%H%M%S"),
     }
-    params["vnp_SecureHash"] = _vnpay_signature(params)
-    return {"payment_url": f"{settings.VNPAY_URL}?{urlencode(params)}", "transaction_ref": transaction_ref}
+    query = _vnpay_query_string(params)
+    secure_hash = _vnpay_signature(params)
+    return {
+        "payment_url": f"{settings.VNPAY_URL}?{query}&vnp_SecureHash={secure_hash}",
+        "transaction_ref": transaction_ref,
+    }
 
 
 @app.get("/payments/vnpay/return")
 def vnpay_return(request: Request, db: db_dependency):
+    _validate_vnpay_settings()
     raw_params = {key: value for key, value in request.query_params.items() if key.startswith("vnp_")}
     received_signature = raw_params.pop("vnp_SecureHash", "")
     raw_params.pop("vnp_SecureHashType", None)
-    if not received_signature or not hmac.compare_digest(received_signature, _vnpay_signature(raw_params)):
-        raise HTTPException(status_code=400, detail="Invalid VNPay signature")
+
+    expected_signature = _vnpay_signature(raw_params)
+    if not received_signature or not hmac.compare_digest(received_signature.lower(), expected_signature.lower()):
+        return RedirectResponse(
+            url=_frontend_redirect_url(tab="payments", vnpay_status="invalid_signature"),
+            status_code=status.HTTP_302_FOUND,
+        )
 
     transaction_ref = raw_params.get("vnp_TxnRef", "")
-    response_code = raw_params.get("vnp_ResponseCode")
+    response_code = raw_params.get("vnp_ResponseCode", "")
     transaction_status = raw_params.get("vnp_TransactionStatus")
+    bank_code = raw_params.get("vnp_BankCode", "")
+    txn_no = raw_params.get("vnp_TransactionNo", "")
+
     try:
-        invoice_id = int(transaction_ref.split("_", 1)[0])
+        invoice_id = _parse_invoice_id_from_txn_ref(transaction_ref)
         paid_amount = int(raw_params.get("vnp_Amount", "0")) / 100
     except (ValueError, TypeError):
-        raise HTTPException(status_code=400, detail="Invalid VNPay transaction")
+        return RedirectResponse(
+            url=_frontend_redirect_url(tab="payments", vnpay_status="failed", code="invalid_txn"),
+            status_code=status.HTTP_302_FOUND,
+        )
 
-    if response_code != "00" or transaction_status not in (None, "00"):
-        return {"success": False, "message": "VNPay payment was not completed", "response_code": response_code}
+    if response_code != "00" or transaction_status not in (None, "", "00"):
+        return RedirectResponse(
+            url=_frontend_redirect_url(
+                tab="payments",
+                vnpay_status="failed",
+                code=response_code or "99",
+                invoice_id=invoice_id,
+            ),
+            status_code=status.HTTP_302_FOUND,
+        )
 
     with billing_lock:
         invoice = db.query(Invoice).filter(Invoice.id == invoice_id).first()
         if invoice is None:
-            raise HTTPException(status_code=404, detail="Invoice not found")
-        expected_amount = round(float(invoice.amount or 0) - float(invoice.amount_paid or 0), 2)
-        if round(paid_amount, 2) != expected_amount:
-            raise HTTPException(status_code=400, detail="VNPay amount does not match invoice balance")
+            return RedirectResponse(
+                url=_frontend_redirect_url(tab="payments", vnpay_status="failed", code="invoice_not_found"),
+                status_code=status.HTTP_302_FOUND,
+            )
 
-        payment = db.query(Payment).filter(Payment.transaction_ref == transaction_ref).first()
-        if payment is None:
+        # Idempotency check first so browser refresh on return URL does not error out
+        existing_payment = db.query(Payment).filter(Payment.transaction_ref == transaction_ref).first()
+        if existing_payment is None:
+            remaining_amount = round(float(invoice.amount or 0) - float(invoice.amount_paid or 0), 2)
+            if paid_amount <= 0 or round(paid_amount, 2) > remaining_amount:
+                return RedirectResponse(
+                    url=_frontend_redirect_url(
+                        tab="payments",
+                        vnpay_status="failed",
+                        code="invalid_amount",
+                        invoice_id=invoice.id,
+                    ),
+                    status_code=status.HTTP_302_FOUND,
+                )
+
+            note_parts = ["VNPay Sandbox"]
+            if bank_code:
+                note_parts.append(f"Bank: {bank_code}")
+            if txn_no:
+                note_parts.append(f"TxnNo: {txn_no}")
+
             payment = Payment(
                 invoice_id=invoice.id,
                 amount=paid_amount,
                 payment_method="vnpay",
                 transaction_ref=transaction_ref,
-                notes="VNPay Sandbox",
+                notes=" | ".join(note_parts),
             )
             db.add(payment)
             db.flush()
             _recalculate_invoice_in_tx(db, invoice.id)
             _commit_with_rollback(db)
 
-    return {"success": True, "message": "VNPay payment recorded", "invoice_id": invoice.id}
+    return RedirectResponse(
+        url=_frontend_redirect_url(
+            tab="payments",
+            vnpay_status="success",
+            invoice_id=invoice.id,
+            txn_ref=transaction_ref,
+            amount=int(round(paid_amount)),
+        ),
+        status_code=status.HTTP_302_FOUND,
+    )
 
 
 @app.get("/payments/{id}")
