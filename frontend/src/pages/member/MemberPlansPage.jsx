@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { plansApi, membersApi } from '../../services/api'
+import { plansApi, membersApi, vnpayApi } from '../../services/api'
 import LoadingSpinner from '../../components/LoadingSpinner'
 import { formatVnd } from '../../components/managementUtils'
 import { ManagementModal } from '../../components/ManagementUI'
@@ -14,7 +14,6 @@ export default function MemberPlansPage({ currentMember, onTabChange }) {
   // Registration modal state
   const [selectedPlan, setSelectedPlan] = useState(null)
   const [registering, setRegistering] = useState(false)
-  const [registerSuccess, setRegisterSuccess] = useState(null)
   const [registerError, setRegisterError] = useState(null)
 
   useEffect(() => {
@@ -37,7 +36,6 @@ export default function MemberPlansPage({ currentMember, onTabChange }) {
 
   const handleOpenConfirm = (plan) => {
     setSelectedPlan(plan)
-    setRegisterSuccess(null)
     setRegisterError(null)
   }
 
@@ -51,9 +49,9 @@ export default function MemberPlansPage({ currentMember, onTabChange }) {
     setRegistering(true)
     setRegisterError(null)
     try {
-      await membersApi.enroll(selectedPlan.id)
-      setRegisterSuccess('Hóa đơn đã được tạo. Gói tập sẽ kích hoạt khi thanh toán đủ.')
-      toast.success('Đã tạo yêu cầu đăng ký gói tập')
+      const { data: invoice } = await membersApi.enroll(selectedPlan.id)
+      const { data } = await vnpayApi.createPaymentUrl(invoice.id)
+      window.location.assign(data.payment_url)
     } catch (err) {
       const errorMsg = err.response?.data?.detail || err.message || 'Lỗi đăng ký gói tập'
       setRegisterError(errorMsg)
@@ -172,15 +170,9 @@ export default function MemberPlansPage({ currentMember, onTabChange }) {
         isSubmitting={registering}
       >
         <div className="modal-body">
-          {registerSuccess ? (
-            <div className="management-error" style={{ background: 'var(--color-success-bg)', borderColor: 'var(--color-success-border)', color: 'var(--color-success)' }}>
-              <i className="bi bi-check-circle-fill fs-5"></i>
-              <div>{registerSuccess}</div>
-            </div>
-          ) : (
-            <>
+          <>
               {registerError && (
-                <div className="management-error">
+                <div className="management-error" role="alert">
                   <i className="bi bi-exclamation-triangle"></i>
                   <div>{registerError}</div>
                 </div>
@@ -202,19 +194,16 @@ export default function MemberPlansPage({ currentMember, onTabChange }) {
                 </div>
               )}
               <div style={{ color: 'var(--text-muted)', fontSize: '11.5px' }}>
-                Bạn có thể thanh toán qua VNPay trong Lịch sử giao dịch hoặc tại quầy.
+                Bạn sẽ được chuyển đến VNPay. Gói tập chỉ kích hoạt sau khi thanh toán thành công.
               </div>
             </>
-          )}
         </div>
-        {registerSuccess ? (
-          <div className="modal-footer">
-            <button type="button" className="management-primary-button" onClick={() => onTabChange?.('history')}>
+        <div className="modal-footer">
+          {registerError && (
+            <button type="button" className="management-secondary-button" onClick={() => onTabChange?.('history')} disabled={registering}>
               Xem hóa đơn
             </button>
-          </div>
-        ) : (
-          <div className="modal-footer">
+          )}
             <button type="button" className="management-secondary-button" onClick={handleCloseModal} disabled={registering}>
               Hủy bỏ
             </button>
@@ -224,10 +213,9 @@ export default function MemberPlansPage({ currentMember, onTabChange }) {
               onClick={handleConfirmRegister}
               disabled={registering}
             >
-              {registering ? 'Đang tạo hóa đơn...' : 'Xác nhận đăng ký'}
+              {registering ? 'Đang chuyển đến VNPay...' : 'Thanh toán qua VNPay'}
             </button>
           </div>
-        )}
       </ManagementModal>
     </div>
   )

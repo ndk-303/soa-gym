@@ -7,10 +7,10 @@ from config import settings
 from database import SessionLocal, engine
 from models import AttendanceRecord, Booking, ClassSlot, GymClass, Invoice, Member, MembershipPlan, Payment, User
 
-DEMO_ADMIN_EMAIL = "admin@monolith.test"
-DEMO_TRAINER_EMAIL = "trainer@monolith.test"
-DEMO_MEMBER_EMAIL = "member@monolith.test"
-DEMO_PASSWORD = "gym-demo-2026"
+DEMO_ADMIN_EMAIL = "admin@gym.com"
+DEMO_TRAINER_EMAIL = "trainer@gym.com"
+DEMO_MEMBER_EMAIL = "member@gym.com"
+DEMO_PASSWORD = "password123"
 
 
 def _seed_demo(db: Session) -> None:
