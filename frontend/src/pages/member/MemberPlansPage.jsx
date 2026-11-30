@@ -1,14 +1,12 @@
 import { useState, useEffect } from 'react'
-import { useAuth } from '../../context/AuthContext'
-import { plansApi, membersApi, invoicesApi, usersApi } from '../../services/api'
+import { plansApi, vnpayApi } from '../../services/api'
 import LoadingSpinner from '../../components/LoadingSpinner'
 import { formatVnd } from '../../components/managementUtils'
 import { ManagementModal } from '../../components/ManagementUI'
 import { useToast } from '../../context/ToastContext'
 
-export default function MemberPlansPage({ currentMember, onMemberRefresh, onTabChange }) {
+export default function MemberPlansPage({ currentMember }) {
   const toast = useToast()
-  const { user, updateUserSession } = useAuth()
   const [plans, setPlans] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -16,7 +14,6 @@ export default function MemberPlansPage({ currentMember, onMemberRefresh, onTabC
   // Registration modal state
   const [selectedPlan, setSelectedPlan] = useState(null)
   const [registering, setRegistering] = useState(false)
-  const [registerSuccess, setRegisterSuccess] = useState(null)
   const [registerError, setRegisterError] = useState(null)
 
   useEffect(() => {
@@ -39,7 +36,6 @@ export default function MemberPlansPage({ currentMember, onMemberRefresh, onTabC
 
   const handleOpenConfirm = (plan) => {
     setSelectedPlan(plan)
-    setRegisterSuccess(null)
     setRegisterError(null)
   }
 
@@ -49,52 +45,22 @@ export default function MemberPlansPage({ currentMember, onMemberRefresh, onTabC
   }
 
   const handleConfirmRegister = async () => {
-    if (!selectedPlan || !currentMember?.id) return
+    if (!selectedPlan) return
+    if (!currentMember?.id) {
+      setRegisterError('Không tìm thấy thông tin hội viên. Vui lòng tải lại trang và thử lại.')
+      return
+    }
     setRegistering(true)
     setRegisterError(null)
     try {
-      // 1. Update member's plan in membership-service
-      await membersApi.update(currentMember.id, {
-        user_id: currentMember.user_id,
-        full_name: currentMember.full_name,
-        email: currentMember.email,
-        status: 'active',
-        membership_plan_id: selectedPlan.id,
-      })
-
-      // 2. Create paid invoice for test environment in billing-service
-      await invoicesApi.create({
-        member_id: currentMember.id,
-        amount: Number(selectedPlan.price),
-        amount_paid: Number(selectedPlan.price),
-        status: 'paid',
-      })
-
-      // 3. Upgrade user's role from 'user' to 'member' if not already member/trainer/admin
-      if (user?.role === 'user' || user?.role !== 'member') {
-        try {
-          const roleRes = await usersApi.updateRole(currentMember.user_id, 'member')
-          if (roleRes.data?.user) {
-            updateUserSession(roleRes.data.user, roleRes.data.access_token)
-          } else {
-            updateUserSession({ role: 'member' })
-          }
-        } catch (roleErr) {
-          console.warn('Could not update user role to member:', roleErr)
-          updateUserSession({ role: 'member' })
-        }
+      const res = await vnpayApi.register(currentMember.id, selectedPlan.id)
+      if (!res.data?.payment_url) {
+        throw new Error('Không nhận được liên kết thanh toán VNPay. Vui lòng thử lại.')
       }
-
-      setRegisterSuccess(`Chúc mừng bạn đã đăng ký thành công ${selectedPlan.name}! Gói tập đã được kích hoạt và vai trò đã chuyển sang Hội viên (Member).`)
-      toast.success(`Đã đăng ký ${selectedPlan.name} thành công!`)
-      onMemberRefresh?.()
-
-      setTimeout(() => {
-        handleCloseModal()
-        onTabChange?.('dashboard')
-      }, 1200)
+      window.location.assign(res.data.payment_url)
     } catch (err) {
-      const errorMsg = err.response?.data?.detail || err.message || 'Lỗi đăng ký gói tập'
+      const detail = err.response?.data?.detail
+      const errorMsg = (typeof detail === 'string' && detail) || err.message || 'Không thể tạo thanh toán VNPay. Vui lòng thử lại.'
       setRegisterError(errorMsg)
       toast.error(errorMsg)
     } finally {
@@ -211,13 +177,7 @@ export default function MemberPlansPage({ currentMember, onMemberRefresh, onTabC
         isSubmitting={registering}
       >
         <div className="modal-body">
-          {registerSuccess ? (
-            <div className="management-error" style={{ background: 'var(--color-success-bg)', borderColor: 'var(--color-success-border)', color: 'var(--color-success)' }}>
-              <i className="bi bi-check-circle-fill fs-5"></i>
-              <div>{registerSuccess}</div>
-            </div>
-          ) : (
-            <>
+          <>
               {registerError && (
                 <div className="management-error">
                   <i className="bi bi-exclamation-triangle"></i>
@@ -241,12 +201,10 @@ export default function MemberPlansPage({ currentMember, onMemberRefresh, onTabC
                 </div>
               )}
               <div style={{ color: 'var(--text-muted)', fontSize: '11.5px' }}>
-                * Chế độ kiểm thử: Gói tập sẽ được tự động kích hoạt ngay lập tức và sinh hóa đơn đã thanh toán.
+                Bạn sẽ được chuyển đến VNPay Sandbox để thanh toán. Gói tập chỉ được kích hoạt sau khi thanh toán thành công và hệ thống xác nhận.
               </div>
-            </>
-          )}
+          </>
         </div>
-        {!registerSuccess && (
           <div className="modal-footer">
             <button type="button" className="management-secondary-button" onClick={handleCloseModal} disabled={registering}>
               Hủy bỏ
@@ -257,10 +215,10 @@ export default function MemberPlansPage({ currentMember, onMemberRefresh, onTabC
               onClick={handleConfirmRegister}
               disabled={registering}
             >
-              {registering ? 'Đang kích hoạt...' : 'Xác nhận đăng ký'}
+              {registering ? 'Đang chuyển đến VNPay...' : 'Thanh toán qua VNPay'}
             </button>
           </div>
-        )}
+        
       </ManagementModal>
     </div>
   )

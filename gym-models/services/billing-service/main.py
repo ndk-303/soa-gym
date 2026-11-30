@@ -7,8 +7,10 @@ import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from typing import Annotated
 from urllib.parse import urlencode
+import httpx
 from fastapi import FastAPI, HTTPException, Depends, Request
 from fastapi.responses import RedirectResponse
 from starlette import status
@@ -23,7 +25,7 @@ if current_dir not in sys.path:
 
 import models
 from models import Invoice, Payment
-from schemas import Invoice_Request, Payment_Request, Vnpay_Create_Request
+from schemas import Invoice_Request, Payment_Request, Vnpay_Create_Request, Vnpay_Register_Request
 from database import engine, SessionLocal, get_db
 from config import settings
 
@@ -40,9 +42,19 @@ app.add_middleware(
 models.Base.metadata.create_all(bind=engine)
 
 with engine.begin() as conn:
-    payment_columns = [row[1] for row in conn.execute(text("PRAGMA table_info(payments)")).fetchall()]
-    if "transaction_ref" not in payment_columns:
-        conn.execute(text("ALTER TABLE payments ADD COLUMN transaction_ref VARCHAR"))
+    if engine.dialect.name == "sqlite":
+        payment_columns = [row[1] for row in conn.execute(text("PRAGMA table_info(payments)")).fetchall()]
+        if "transaction_ref" not in payment_columns:
+            conn.execute(text("ALTER TABLE payments ADD COLUMN transaction_ref VARCHAR"))
+        invoice_columns = [row[1] for row in conn.execute(text("PRAGMA table_info(invoices)")).fetchall()]
+        for column, definition in (
+            ("plan_id", "INTEGER"),
+            ("vnpay_transaction_ref", "VARCHAR"),
+            ("membership_activated", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("vnpay_attempt_failed", "BOOLEAN NOT NULL DEFAULT 0"),
+        ):
+            if column not in invoice_columns:
+                conn.execute(text(f"ALTER TABLE invoices ADD COLUMN {column} {definition}"))
 
 db_dependency = Annotated[Session, Depends(get_db)]
 
@@ -130,6 +142,38 @@ def _frontend_redirect_url(**params) -> str:
     return f"{base}/?{urlencode(params)}"
 
 
+def _membership_get(path: str) -> dict:
+    try:
+        response = httpx.get(f"{settings.MEMBERSHIP_SERVICE_URL.rstrip('/')}{path}", timeout=5.0)
+        if response.status_code == 404:
+            raise HTTPException(status_code=404, detail="Member or membership plan not found")
+        response.raise_for_status()
+        return response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail="Membership service unavailable") from exc
+
+
+def _activate_membership(invoice: Invoice) -> bool:
+    try:
+        member = _membership_get(f"/members/{invoice.member_id}")
+        payload = {key: member[key] for key in ("user_id", "full_name", "email")}
+        payload.update(status="active", membership_plan_id=invoice.plan_id)
+        response = httpx.put(
+            f"{settings.MEMBERSHIP_SERVICE_URL.rstrip('/')}/members/{invoice.member_id}",
+            json=payload,
+            timeout=5.0,
+        )
+        response.raise_for_status()
+        return True
+    except (HTTPException, httpx.HTTPError, KeyError, ValueError):
+        return False
+
+
+def _reject_registration_invoice(invoice: Invoice):
+    if invoice.plan_id is not None:
+        raise HTTPException(status_code=400, detail="Registration invoices are managed by VNPay")
+
+
 @app.on_event("startup")
 def startup_populate_data():
     db = SessionLocal()
@@ -191,6 +235,7 @@ def update_invoice(db: db_dependency, id: int, invoice_request: Invoice_Request)
         invoice = db.query(Invoice).filter(Invoice.id == id).first()
         if invoice is None:
             raise HTTPException(status_code=404, detail="Invoice not found")
+        _reject_registration_invoice(invoice)
         if invoice_request.amount_paid > invoice_request.amount:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -212,6 +257,7 @@ def delete_invoice(db: db_dependency, id: int):
         invoice = db.query(Invoice).filter(Invoice.id == id).first()
         if invoice is None:
             raise HTTPException(status_code=404, detail="Invoice not found")
+        _reject_registration_invoice(invoice)
         db.delete(invoice)
         _commit_with_rollback(db)
         return {"message": "Invoice deleted successfully"}
@@ -224,6 +270,35 @@ async def get_all_payments(db: db_dependency):
     return db.query(Payment).all()
 
 
+@app.post("/payments/vnpay/register")
+def register_vnpay_payment(request: Request, db: db_dependency, registration: Vnpay_Register_Request):
+    _validate_vnpay_settings()
+    user_id = request.headers.get("x-user-id", "")
+    if not user_id.isdigit() or int(user_id) <= 0:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    member = _membership_get(f"/members/{registration.member_id}")
+    if request.headers.get("x-user-role") != "admin" and str(member.get("user_id")) != str(int(user_id)):
+        raise HTTPException(status_code=403, detail="Member does not belong to current user")
+    plan = _membership_get(f"/membership-plans/{registration.plan_id}")
+    if not plan.get("is_active"):
+        raise HTTPException(status_code=400, detail="Membership plan is inactive")
+    try:
+        amount = Decimal(str(plan["price"]))
+        if not amount.is_finite() or amount <= 0 or amount >= 100000000 or amount * 100 != (amount * 100).to_integral_value():
+            raise ValueError("Invalid plan price")
+    except (KeyError, InvalidOperation, ValueError):
+        raise HTTPException(status_code=400, detail="Invalid membership plan price")
+    with billing_lock:
+        invoice = Invoice(member_id=registration.member_id, plan_id=registration.plan_id,
+                          amount=float(amount), amount_paid=0, status="pending")
+        db.add(invoice)
+        db.flush()
+        result = _build_vnpay_payment(request, invoice, float(amount))
+        invoice.vnpay_transaction_ref = result["transaction_ref"]
+        _commit_with_rollback(db)
+        return {**result, "invoice_id": invoice.id}
+
+
 @app.post("/payments/vnpay/create")
 def create_vnpay_payment(
     request: Request,
@@ -234,6 +309,31 @@ def create_vnpay_payment(
     invoice = db.query(Invoice).filter(Invoice.id == payment_request.invoice_id).first()
     if invoice is None:
         raise HTTPException(status_code=404, detail="Invoice not found")
+    if invoice.plan_id is not None:
+        user_id = request.headers.get("x-user-id", "")
+        if not user_id.isdigit() or int(user_id) <= 0:
+            raise HTTPException(status_code=401, detail="Authentication required")
+        member = _membership_get(f"/members/{invoice.member_id}")
+        if request.headers.get("x-user-role") != "admin" and str(member.get("user_id")) != str(int(user_id)):
+            raise HTTPException(status_code=403, detail="Member does not belong to current user")
+        with billing_lock:
+            db.refresh(invoice)
+            if invoice.status != "pending" or not invoice.vnpay_attempt_failed:
+                raise HTTPException(status_code=400, detail="Registration payment attempt is still active")
+            if payment_request.amount is not None and Decimal(str(payment_request.amount)) != Decimal(str(invoice.amount)):
+                raise HTTPException(status_code=400, detail="Registration requires the full plan price")
+            result = _build_vnpay_payment(request, invoice, invoice.amount)
+            claimed = db.query(Invoice).filter(
+                Invoice.id == invoice.id, Invoice.status == "pending",
+                Invoice.vnpay_attempt_failed.is_(True),
+                Invoice.vnpay_transaction_ref == invoice.vnpay_transaction_ref,
+            ).update({Invoice.vnpay_transaction_ref: result["transaction_ref"],
+                      Invoice.vnpay_attempt_failed: False}, synchronize_session=False)
+            if not claimed:
+                db.rollback()
+                raise HTTPException(status_code=400, detail="Registration payment attempt is still active")
+            _commit_with_rollback(db)
+            return result
     if invoice.status in ("cancelled", "paid"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -255,8 +355,12 @@ def create_vnpay_payment(
             detail="Số tiền thanh toán không được vượt quá số tiền còn thiếu của hóa đơn",
         )
 
-    # Prefix with 'GYM' + timestamp + random hex so vnp_TxnRef never collides with other projects sharing TMN_CODE
-    transaction_ref = f"GYM{invoice.id}T{int(time.time())}{uuid.uuid4().hex[:4].upper()}"
+    return _build_vnpay_payment(request, invoice, pay_amount)
+
+
+def _build_vnpay_payment(request: Request, invoice: Invoice, pay_amount: float):
+    # Include the invoice id and a random suffix to distinguish payment attempts.
+    transaction_ref = f"GYM{invoice.id}T{int(time.time())}{uuid.uuid4().hex[:12].upper()}"
     client_ip = _extract_client_ipv4(request)
     now = datetime.now(timezone.utc) + timedelta(hours=7)
     params = {
@@ -285,6 +389,12 @@ def create_vnpay_payment(
 @app.get("/payments/vnpay/return")
 def vnpay_return(request: Request, db: db_dependency):
     _validate_vnpay_settings()
+    vnp_keys = [key for key, _ in request.query_params.multi_items() if key.startswith("vnp_")]
+    if len(vnp_keys) != len(set(vnp_keys)):
+        return RedirectResponse(
+            url=_frontend_redirect_url(tab="payments", vnpay_status="invalid_signature"),
+            status_code=status.HTTP_302_FOUND,
+        )
     raw_params = {key: value for key, value in request.query_params.items() if key.startswith("vnp_")}
     received_signature = raw_params.pop("vnp_SecureHash", "")
     raw_params.pop("vnp_SecureHashType", None)
@@ -304,7 +414,8 @@ def vnpay_return(request: Request, db: db_dependency):
 
     try:
         invoice_id = _parse_invoice_id_from_txn_ref(transaction_ref)
-        paid_amount = int(raw_params.get("vnp_Amount", "0")) / 100
+        paid_units = int(raw_params.get("vnp_Amount", "0"))
+        paid_amount = paid_units / 100
     except (ValueError, TypeError):
         return RedirectResponse(
             url=_frontend_redirect_url(tab="payments", vnpay_status="failed", code="invalid_txn"),
@@ -312,6 +423,19 @@ def vnpay_return(request: Request, db: db_dependency):
         )
 
     if response_code != "00" or transaction_status not in (None, "", "00"):
+        # A failed, signed attempt may be retried from invoice history, but
+        # an unsigned or unrelated response must never release its reference.
+        with billing_lock:
+            invoice = db.query(Invoice).filter(Invoice.id == invoice_id).first()
+            if (invoice is not None and invoice.plan_id is not None and invoice.status == "pending"
+                    and invoice.vnpay_transaction_ref == transaction_ref
+                    and raw_params.get("vnp_TmnCode") == settings.VNPAY_TMN_CODE
+                    and Decimal(paid_units) == Decimal(str(invoice.amount)) * 100):
+                db.query(Invoice).filter(
+                    Invoice.id == invoice_id, Invoice.status == "pending",
+                    Invoice.vnpay_transaction_ref == transaction_ref,
+                ).update({Invoice.vnpay_attempt_failed: True}, synchronize_session=False)
+                _commit_with_rollback(db)
         return RedirectResponse(
             url=_frontend_redirect_url(
                 tab="payments",
@@ -327,6 +451,57 @@ def vnpay_return(request: Request, db: db_dependency):
         if invoice is None:
             return RedirectResponse(
                 url=_frontend_redirect_url(tab="payments", vnpay_status="failed", code="invoice_not_found"),
+                status_code=status.HTTP_302_FOUND,
+            )
+
+        if invoice.plan_id is not None:
+            if (transaction_ref != invoice.vnpay_transaction_ref
+                    or raw_params.get("vnp_TmnCode") != settings.VNPAY_TMN_CODE
+                    or transaction_status != "00"
+                    or Decimal(paid_units) != Decimal(str(invoice.amount)) * 100):
+                return RedirectResponse(
+                    url=_frontend_redirect_url(tab="payments", vnpay_status="failed",
+                                               code="invalid_registration_payment", invoice_id=invoice.id),
+                    status_code=status.HTTP_302_FOUND,
+                )
+            # Claim the invoice in the same transaction as the payment. The conditional
+            # update serializes duplicate callbacks even across billing processes.
+            claimed = db.query(Invoice).filter(
+                Invoice.id == invoice.id, Invoice.status == "pending",
+                Invoice.vnpay_transaction_ref == transaction_ref,
+            ).update({Invoice.status: "paid", Invoice.amount_paid: invoice.amount},
+                     synchronize_session=False)
+            if claimed:
+                db.add(Payment(invoice_id=invoice.id, amount=paid_amount, payment_method="vnpay",
+                               transaction_ref=transaction_ref, notes="VNPay Sandbox"))
+                _commit_with_rollback(db)
+            else:
+                db.expire_all()
+                invoice = db.query(Invoice).filter(Invoice.id == invoice_id).first()
+                payment = db.query(Payment).filter(
+                    Payment.invoice_id == invoice_id, Payment.transaction_ref == transaction_ref,
+                    Payment.payment_method == "vnpay",
+                ).first()
+                if invoice is None or invoice.status != "paid" or payment is None or payment.amount != paid_amount:
+                    return RedirectResponse(
+                        url=_frontend_redirect_url(tab="payments", vnpay_status="failed",
+                                                   code="invalid_registration_payment", invoice_id=invoice_id),
+                        status_code=status.HTTP_302_FOUND,
+                    )
+            db.refresh(invoice)
+            if not invoice.membership_activated:
+                if not _activate_membership(invoice):
+                    return RedirectResponse(
+                        url=_frontend_redirect_url(tab="payments", vnpay_status="activation_pending",
+                                                   invoice_id=invoice.id, txn_ref=transaction_ref),
+                        status_code=status.HTTP_302_FOUND,
+                    )
+                invoice.membership_activated = True
+                _commit_with_rollback(db)
+            return RedirectResponse(
+                url=_frontend_redirect_url(tab="payments", vnpay_status="success",
+                                           invoice_id=invoice.id, txn_ref=transaction_ref,
+                                           amount=int(round(paid_amount))),
                 status_code=status.HTTP_302_FOUND,
             )
 
@@ -375,6 +550,35 @@ def vnpay_return(request: Request, db: db_dependency):
     )
 
 
+@app.post("/payments/vnpay/activate/{invoice_id}")
+def retry_vnpay_activation(invoice_id: int, request: Request, db: db_dependency):
+    user_id = request.headers.get("x-user-id", "")
+    if not user_id.isdigit() or int(user_id) <= 0:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    with billing_lock:
+        invoice = db.query(Invoice).filter(Invoice.id == invoice_id).first()
+        if invoice is None:
+            raise HTTPException(status_code=404, detail="Invoice not found")
+        member = _membership_get(f"/members/{invoice.member_id}")
+        if request.headers.get("x-user-role") != "admin" and str(member.get("user_id")) != str(int(user_id)):
+            raise HTTPException(status_code=403, detail="Member does not belong to current user")
+        if invoice.plan_id is None or invoice.status != "paid" or not invoice.vnpay_transaction_ref:
+            raise HTTPException(status_code=400, detail="Registration invoice has not been paid by VNPay")
+        payment = db.query(Payment).filter(
+            Payment.invoice_id == invoice.id,
+            Payment.transaction_ref == invoice.vnpay_transaction_ref,
+            Payment.payment_method == "vnpay",
+        ).first()
+        if payment is None or Decimal(str(payment.amount)) != Decimal(str(invoice.amount)):
+            raise HTTPException(status_code=400, detail="Registration invoice has not been paid by VNPay")
+        if not invoice.membership_activated:
+            if not _activate_membership(invoice):
+                raise HTTPException(status_code=503, detail="Membership activation unavailable")
+            invoice.membership_activated = True
+            _commit_with_rollback(db)
+        return {"invoice_id": invoice.id, "membership_activated": True}
+
+
 @app.get("/payments/{id}")
 async def get_payment(db: db_dependency, id: int):
     payment = db.query(Payment).filter(Payment.id == id).first()
@@ -389,6 +593,7 @@ def create_payment(db: db_dependency, payment_request: Payment_Request):
         invoice = db.query(Invoice).filter(Invoice.id == payment_request.invoice_id).first()
         if invoice is None:
             raise HTTPException(status_code=404, detail="Invoice not found")
+        _reject_registration_invoice(invoice)
         if invoice.status == "cancelled":
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -414,6 +619,10 @@ def update_payment(db: db_dependency, id: int, payment_request: Payment_Request)
         target_invoice = db.query(Invoice).filter(Invoice.id == payment_request.invoice_id).first()
         if target_invoice is None:
             raise HTTPException(status_code=404, detail="Invoice not found")
+        _reject_registration_invoice(target_invoice)
+        old_invoice = db.query(Invoice).filter(Invoice.id == payment.invoice_id).first()
+        if old_invoice is not None:
+            _reject_registration_invoice(old_invoice)
         if target_invoice.status == "cancelled":
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -442,6 +651,9 @@ def delete_payment(db: db_dependency, id: int):
         payment = db.query(Payment).filter(Payment.id == id).first()
         if payment is None:
             raise HTTPException(status_code=404, detail="Payment not found")
+        invoice = db.query(Invoice).filter(Invoice.id == payment.invoice_id).first()
+        if invoice is not None:
+            _reject_registration_invoice(invoice)
         invoice_id = payment.invoice_id
         db.delete(payment)
         db.flush()

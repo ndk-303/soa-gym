@@ -23,6 +23,7 @@ class BillingSettings(BaseSettings):
     DATABASE_URL: Optional[str] = None
 
     CORS_ORIGINS: str = "http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173"
+    MEMBERSHIP_SERVICE_URL: str = "http://127.0.0.1:8002"
     VNPAY_URL: str = "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html"
     VNPAY_TMN_CODE: str = ""
     VNPAY_HASH_SECRET: str = ""

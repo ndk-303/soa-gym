@@ -113,6 +113,10 @@ export const paymentsApi = {
 }
 
 export const vnpayApi = {
+  register: (memberId, planId) =>
+    apiClient.post('/api/payments/vnpay/register', { member_id: memberId, plan_id: planId }),
+  activateMembership: (invoiceId) =>
+    apiClient.post(`/api/payments/vnpay/activate/${invoiceId}`),
   createPaymentUrl: (invoiceId, amount) =>
     apiClient.post(
       '/api/payments/vnpay/create',

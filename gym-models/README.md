@@ -102,6 +102,14 @@ VNPAY_TMN_CODE=your_sandbox_tmn_code
 VNPAY_HASH_SECRET=your_sandbox_hash_secret
 ```
 
+Hội viên chọn gói tập và xác nhận đăng ký để chuyển sang VNPay Sandbox.
+Hệ thống tạo hóa đơn chờ thanh toán; gói chỉ được kích hoạt sau khi nhận
+và xác thực kết quả thanh toán thành công từ VNPay. Nếu hủy hoặc thanh toán
+thất bại, gói hiện tại không thay đổi; hóa đơn còn nợ có thể được thanh toán
+trong mục Lịch sử giao dịch.
+Nếu thanh toán thành công nhưng dịch vụ hội viên tạm thời không khả dụng,
+chọn **Thử kích hoạt lại** tại hóa đơn trong Lịch sử giao dịch; không thanh toán lần nữa.
+
 Tạo URL thanh toán cho một hóa đơn chưa thanh toán:
 
 ```http

@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Float
+from sqlalchemy import Boolean, Column, Integer, String, Float
 from database import Base
 
 
@@ -9,6 +9,10 @@ class Invoice(Base):
     amount = Column(Float)
     amount_paid = Column(Float, default=0.0)
     status = Column(String, default="pending")
+    plan_id = Column(Integer, nullable=True)
+    vnpay_transaction_ref = Column(String, nullable=True)
+    membership_activated = Column(Boolean, default=False, nullable=False)
+    vnpay_attempt_failed = Column(Boolean, default=False, nullable=False)
 
 
 class Payment(Base):

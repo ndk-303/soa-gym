@@ -70,10 +70,13 @@ services:
     environment:
       ENVIRONMENT: production
       DATABASE_URL: sqlite:////data/billing.db
+      MEMBERSHIP_SERVICE_URL: http://membership-service:8002
     ports:
       - "8005:8005"
     volumes:
       - billing-data:/data
+    depends_on:
+      - membership-service
     networks:
       - gym-network
 
@@ -93,7 +96,7 @@ services:
       - membership-service
     networks:
       - gym-network
-
+    
   api-gateway:
     build:
       context: ./gym-models

@@ -59,6 +59,8 @@ function MainLayout() {
     const code = params.get('code')
     if (vnpayStatus === 'success') {
       toastRef.current.success(invId ? `Thanh toán VNPay thành công cho Hóa đơn #${invId}!` : 'Thanh toán VNPay thành công!')
+    } else if (vnpayStatus === 'activation_pending') {
+      toastRef.current.error('Thanh toán VNPay thành công nhưng gói tập chưa được kích hoạt. Vui lòng liên hệ phòng tập để được hỗ trợ.')
     } else if (vnpayStatus === 'invalid_signature') {
       toastRef.current.error('Chữ ký xác thực VNPay không hợp lệ, giao dịch không được ghi nhận.')
     } else if (code === '24') {
@@ -152,7 +154,7 @@ function MainLayout() {
         case 'classes':
           return <MemberClassesPage currentMember={currentMember} />
         case 'history':
-          return <MemberHistoryPage currentMember={currentMember} />
+          return <MemberHistoryPage currentMember={currentMember} onMemberRefresh={loadCurrentMember} />
         default:
           return (
             <MemberDashboard

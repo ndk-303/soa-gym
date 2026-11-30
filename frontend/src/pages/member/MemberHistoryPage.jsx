@@ -5,19 +5,22 @@ import StatusBadge from '../../components/StatusBadge'
 import { formatVnd, formatDateTime } from '../../components/managementUtils'
 import { useToast } from '../../context/ToastContext'
 
-export default function MemberHistoryPage({ currentMember }) {
+export default function MemberHistoryPage({ currentMember, onMemberRefresh }) {
   const toast = useToast()
   const [invoices, setInvoices] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [payingInvoiceId, setPayingInvoiceId] = useState(null)
+  const [activatingInvoiceId, setActivatingInvoiceId] = useState(null)
 
   const handlePayWithVnpay = async (inv) => {
     const remaining = Math.max(0, Number(inv.amount || 0) - Number(inv.amount_paid || 0))
     if (remaining <= 0) return
     setPayingInvoiceId(inv.id)
     try {
-      const res = await vnpayApi.createPaymentUrl(inv.id, remaining)
+      const res = inv.plan_id != null
+        ? await vnpayApi.createPaymentUrl(inv.id)
+        : await vnpayApi.createPaymentUrl(inv.id, remaining)
       window.location.assign(res.data.payment_url)
     } catch (err) {
       toast.error(err.response?.data?.detail || err.message || 'Không thể khởi tạo thanh toán VNPay')
@@ -44,6 +47,20 @@ export default function MemberHistoryPage({ currentMember }) {
       setLoading(false)
     }
   }, [currentMember?.id])
+
+  const handleActivateMembership = async (inv) => {
+    setActivatingInvoiceId(inv.id)
+    try {
+      await vnpayApi.activateMembership(inv.id)
+      toast.success('Gói tập đã được kích hoạt thành công.')
+      await Promise.all([fetchInvoices(), onMemberRefresh?.()])
+    } catch (err) {
+      const detail = err.response?.data?.detail
+      toast.error((typeof detail === 'string' && detail) || 'Chưa thể kích hoạt gói tập. Vui lòng thử lại sau.')
+    } finally {
+      setActivatingInvoiceId(null)
+    }
+  }
 
   useEffect(() => {
     fetchInvoices()
@@ -121,7 +138,9 @@ export default function MemberHistoryPage({ currentMember }) {
               <tbody>
                 {invoices.map((inv) => {
                   const remaining = Math.max(0, Number(inv.amount || 0) - Number(inv.amount_paid || 0))
-                  const canPayOnline = inv.status !== 'paid' && inv.status !== 'cancelled' && remaining > 0
+                  const canPayOnline = inv.status !== 'paid' && inv.status !== 'cancelled' && remaining > 0 &&
+                    (inv.plan_id == null || inv.vnpay_attempt_failed === true)
+                  const activationPending = inv.plan_id != null && inv.status === 'paid' && inv.membership_activated === false
                   return (
                     <tr key={inv.id}>
                       <td>
@@ -141,9 +160,20 @@ export default function MemberHistoryPage({ currentMember }) {
                       </td>
                       <td>
                         <StatusBadge status={inv.status} />
+                        {activationPending && <div className="secondary-cell">Chờ kích hoạt gói tập</div>}
                       </td>
                       <td style={{ textAlign: 'center' }}>
-                        {canPayOnline ? (
+                        {activationPending ? (
+                          <button
+                            type="button"
+                            className="management-primary-button"
+                            style={{ padding: '4px 10px', minHeight: '30px', fontSize: '12.5px' }}
+                            onClick={() => handleActivateMembership(inv)}
+                            disabled={activatingInvoiceId !== null}
+                          >
+                            {activatingInvoiceId === inv.id ? 'Đang kích hoạt...' : 'Thử kích hoạt lại'}
+                          </button>
+                        ) : canPayOnline ? (
                           <button
                             type="button"
                             className="management-primary-button"
