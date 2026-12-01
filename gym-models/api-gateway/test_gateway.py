@@ -240,3 +240,56 @@ def test_vnpay_gateway_routing_and_auth():
         res = client.get("/api/payments/vnpay/return?vnp_ResponseCode=00", follow_redirects=False)
         assert res.status_code == 302
         assert "vnpay_status=success" in res.headers["location"]
+
+
+def test_aggregated_openapi_and_docs():
+    mock_user_openapi = {
+        "paths": {
+            "/health": {"get": {"summary": "Health"}},
+            "/users": {
+                "get": {
+                    "summary": "List users",
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {
+                                "application/json": {
+                                    "schema": {"$ref": "#/components/schemas/UserOut"}
+                                }
+                            },
+                        }
+                    },
+                }
+            },
+            "/users/login": {"post": {"summary": "Login"}},
+        },
+        "components": {
+            "schemas": {
+                "UserOut": {"type": "object", "properties": {"id": {"type": "integer"}}}
+            }
+        },
+    }
+
+    async def mock_fetch_json(client, url):
+        if "8001/openapi.json" in url:
+            return mock_user_openapi
+        return None
+
+    with patch("main.fetch_json", side_effect=mock_fetch_json):
+        res = client.get("/openapi.json")
+        assert res.status_code == 200
+        schema = res.json()
+
+        assert "/{full_path}" not in schema["paths"]
+        assert "/api/users" in schema["paths"]
+        assert "/api/users/login" in schema["paths"]
+        assert schema["paths"]["/api/users"]["get"]["tags"] == ["User Service"]
+        assert schema["paths"]["/api/users"]["get"]["security"] == [{"HTTPBearer": []}]
+        assert "security" not in schema["paths"]["/api/users/login"]["post"]
+        assert "user_service_UserOut" in schema["components"]["schemas"]
+        ref = schema["paths"]["/api/users"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
+        assert ref == "#/components/schemas/user_service_UserOut"
+
+    docs_res = client.get("/docs")
+    assert docs_res.status_code == 200
+    assert "/openapi.json" in docs_res.text

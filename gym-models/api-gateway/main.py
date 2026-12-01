@@ -7,6 +7,8 @@ from contextlib import asynccontextmanager
 import jwt
 from fastapi import FastAPI, Request, Response, HTTPException, status, Depends, Security
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.docs import get_swagger_ui_html
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
@@ -45,7 +47,9 @@ app = FastAPI(
     description="Unified Entry Point for Gym Management Microservices with Centralized JWT Authentication",
     version="1.0.0",
     lifespan=lifespan,
-    swagger_ui_parameters={"persistAuthorization": True},
+    openapi_url=None,
+    docs_url=None,
+    redoc_url=None,
 )
 
 app.add_middleware(
@@ -474,9 +478,102 @@ async def composite_slots(current_user: dict = Depends(verify_jwt_token)):
             await client.aclose()
 
 
+# ==================== Aggregated OpenAPI & Swagger UI ====================
+
+SERVICE_DOCS_SOURCES: List[Tuple[str, str, str]] = [
+    ("User Service", "user_service", USER_SERVICE_URL),
+    ("Membership Service", "membership_service", MEMBERSHIP_SERVICE_URL),
+    ("Class Service", "class_service", CLASS_SERVICE_URL),
+    ("Booking Service", "booking_service", BOOKING_SERVICE_URL),
+    ("Billing Service", "billing_service", BILLING_SERVICE_URL),
+    ("Attendance Service", "attendance_service", ATTENDANCE_SERVICE_URL),
+]
+
+
+def _rewrite_schema_refs(obj: Any, prefix: str) -> Any:
+    if isinstance(obj, dict):
+        rewritten = {}
+        for k, v in obj.items():
+            if k == "$ref" and isinstance(v, str) and v.startswith("#/components/schemas/"):
+                schema_name = v.split("#/components/schemas/", 1)[1]
+                rewritten[k] = f"#/components/schemas/{prefix}_{schema_name}"
+            else:
+                rewritten[k] = _rewrite_schema_refs(v, prefix)
+        return rewritten
+    if isinstance(obj, list):
+        return [_rewrite_schema_refs(item, prefix) for item in obj]
+    return obj
+
+
+@app.get("/openapi.json", include_in_schema=False)
+async def aggregated_openapi():
+    base_schema = get_openapi(
+        title=app.title,
+        version=app.version,
+        description=app.description,
+        routes=app.routes,
+    )
+    paths = base_schema.setdefault("paths", {})
+    components = base_schema.setdefault("components", {})
+    schemas = components.setdefault("schemas", {})
+    security_schemes = components.setdefault("securitySchemes", {})
+    security_schemes.setdefault("HTTPBearer", {"type": "http", "scheme": "bearer"})
+
+    client, should_close = get_proxy_client()
+    try:
+        specs = await asyncio.gather(
+            *[fetch_json(client, f"{base_url}/openapi.json") for _, _, base_url in SERVICE_DOCS_SOURCES]
+        )
+    finally:
+        if should_close:
+            await client.aclose()
+
+    for (service_name, prefix, _), spec in zip(SERVICE_DOCS_SOURCES, specs):
+        if not isinstance(spec, dict):
+            continue
+
+        service_schemas = spec.get("components", {}).get("schemas", {})
+        if isinstance(service_schemas, dict):
+            for schema_name, schema_def in service_schemas.items():
+                schemas[f"{prefix}_{schema_name}"] = _rewrite_schema_refs(schema_def, prefix)
+
+        service_paths = spec.get("paths", {})
+        if not isinstance(service_paths, dict):
+            continue
+
+        for raw_path, path_item in service_paths.items():
+            if raw_path in ("/", "/health") or not isinstance(path_item, dict):
+                continue
+
+            gateway_path = raw_path if raw_path.startswith("/api/") else f"/api{raw_path}"
+            rewritten_item = _rewrite_schema_refs(path_item, prefix)
+            merged_item = paths.setdefault(gateway_path, {})
+
+            for method, op in rewritten_item.items():
+                if not isinstance(op, dict):
+                    merged_item[method] = op
+                    continue
+                op_copy = dict(op)
+                op_copy["tags"] = [service_name]
+                if not is_public_path(method.upper(), raw_path, gateway_path):
+                    op_copy["security"] = [{"HTTPBearer": []}]
+                merged_item[method] = op_copy
+
+    return JSONResponse(base_schema)
+
+
+@app.get("/docs", include_in_schema=False)
+async def custom_swagger_ui():
+    return get_swagger_ui_html(
+        openapi_url="/openapi.json",
+        title=f"{app.title} - Swagger UI",
+        swagger_ui_parameters={"persistAuthorization": True},
+    )
+
+
 # ==================== Reverse Proxy with Auth Verification ====================
 
-@app.api_route("/{full_path:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"])
+@app.api_route("/{full_path:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"], include_in_schema=False)
 async def reverse_proxy(
     full_path: str,
     request: Request,
