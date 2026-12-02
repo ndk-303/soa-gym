@@ -135,6 +135,29 @@ services:
     networks:
       - gym-network
 
+  prometheus:
+    image: prom/prometheus:v3.13.3
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    networks:
+      - gym-network
+
+  grafana:
+    image: grafana/grafana:13.2.1
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    networks:
+      - gym-network
+
 networks:
   gym-network:
     driver: bridge
@@ -146,3 +169,5 @@ volumes:
   booking-data:
   billing-data:
   attendance-data:
+  prometheus-data:
+  grafana-data:

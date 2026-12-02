@@ -1,0 +1,25 @@
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: api-gateway
+    static_configs:
+      - targets: ["api-gateway:8000"]
+  - job_name: user-service
+    static_configs:
+      - targets: ["user-service:8001"]
+  - job_name: membership-service
+    static_configs:
+      - targets: ["membership-service:8002"]
+  - job_name: class-service
+    static_configs:
+      - targets: ["class-service:8003"]
+  - job_name: booking-service
+    static_configs:
+      - targets: ["booking-service:8004"]
+  - job_name: billing-service
+    static_configs:
+      - targets: ["billing-service:8005"]
+  - job_name: attendance-service
+    static_configs:
+      - targets: ["attendance-service:8006"]

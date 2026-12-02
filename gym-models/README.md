@@ -65,21 +65,47 @@ pytest test_e2e_system.py -v
 ```
 ---
 
-## 5. Chạy Backend bằng Docker Compose
+## 5. Chạy hệ thống bằng Docker Compose
 
-Từ thư mục gốc repository:
+Từ thư mục gốc repository, tạo cấu hình Billing nếu chưa có rồi khởi chạy:
 
 ```bash
+[ -f gym-models/.env ] || cp gym-models/.env.example gym-models/.env
 docker compose up --build
 ```
 
-Docker Compose tạo 6 microservice, 1 API Gateway và 1 frontend trên cùng mạng `gym-network`.
+Docker Compose chạy 6 microservice, 1 API Gateway, frontend, Prometheus và Grafana trên mạng `gym-network`.
 Gateway gọi các service bằng tên container, ví dụ `http://user-service:8001`.
 SQLite của mỗi service được lưu trong một named volume riêng.
 
 - Frontend: `http://localhost:5173`
 - Swagger Gateway: `http://127.0.0.1:8000/docs`
 - Health check: `http://127.0.0.1:8000/health`
+- Prometheus Targets: `http://127.0.0.1:9090/targets`
+- Grafana **Gym Services Overview**: `http://127.0.0.1:3000/d/gym-services`
+
+### Giám sát và demo
+
+Grafana tự nạp nguồn dữ liệu Prometheus và dashboard. Tài khoản cục bộ mặc định là
+`admin` / `admin`. Để đặt mật khẩu khác cho lần khởi tạo đầu tiên, khai báo
+`GRAFANA_ADMIN_PASSWORD` trong môi trường shell hoặc trong file `.env` tại thư mục
+gốc repository trước khi chạy Compose. Grafana đã khởi tạo sẽ dùng mật khẩu được
+lưu trong volume của nó.
+
+1. Đợi Prometheus thu thập metrics, sau đó kiểm tra cả 7 target đều `UP` trong trang
+   Targets. Mỗi target tương ứng với Gateway hoặc một microservice.
+2. Đăng nhập ứng dụng và mở trang lớp tập vài lần, qua ít nhất hai chu kỳ thu thập
+   15 giây. Có thể dùng Swagger để gọi `GET /api/gym-classes` với Bearer token.
+   Trong Grafana, dùng bộ lọc **Service** để xem trạng thái, request/giây, tỷ lệ lỗi
+   `5xx` và độ trễ p95 của Gateway và Class service.
+3. Trong môi trường demo, chạy `docker compose stop class-service`, rồi gọi lại
+   `GET /api/gym-classes`. Gateway trả `503` và Grafana hiển thị Class service
+   `DOWN` sau lần thu thập kế tiếp. Bộ đếm lỗi của Gateway đã có giá trị ban đầu
+   từ lúc khởi động, nên lần lỗi đầu tiên có thể hiện trên biểu đồ nếu Prometheus
+   đã thu thập được mẫu trước đó.
+4. Chạy `docker compose start class-service` rồi kiểm tra API trả `200` và trạng
+   thái Class service trở về `UP`. Biểu đồ lỗi dùng cửa sổ 5 phút nên vẫn hiển
+   thị lỗi vừa xảy ra cho đến khi các mẫu đó rời khỏi cửa sổ.
 
 Dừng hệ thống:
 
@@ -87,7 +113,7 @@ Dừng hệ thống:
 docker compose down
 ```
 
-Xóa cả dữ liệu SQLite:
+Xóa các volume dữ liệu SQLite, Prometheus và Grafana:
 
 ```bash
 docker compose down -v

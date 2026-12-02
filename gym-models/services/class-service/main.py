@@ -7,6 +7,8 @@ from starlette import status
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
 from fastapi.middleware.cors import CORSMiddleware
+from prometheus_client import Counter
+from prometheus_fastapi_instrumentator import Instrumentator, metrics
 
 current_dir = os.path.dirname(os.path.abspath(__file__))
 if current_dir not in sys.path:
@@ -19,6 +21,19 @@ from database import engine, SessionLocal, get_db
 from config import settings
 
 app = FastAPI(title="Class Service - Gym SOA", version="1.0.0")
+
+server_errors = Counter("gym_http_server_errors_total", "Number of HTTP 5xx responses.")
+
+
+def record_server_error(info: metrics.Info):
+    if info.modified_status == "5xx":
+        server_errors.inc()
+
+
+instrumentator = Instrumentator(excluded_handlers=["^/health$", "^/metrics$"])
+instrumentator.add(metrics.default(), record_server_error).instrument(app).expose(
+    app, include_in_schema=False
+)
 
 app.add_middleware(
     CORSMiddleware,

@@ -7,6 +7,8 @@ from contextlib import asynccontextmanager
 import jwt
 from fastapi import FastAPI, Request, Response, HTTPException, status, Depends, Security
 from fastapi.middleware.cors import CORSMiddleware
+from prometheus_client import Counter
+from prometheus_fastapi_instrumentator import Instrumentator, metrics
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
@@ -50,6 +52,19 @@ app = FastAPI(
     openapi_url=None,
     docs_url=None,
     redoc_url=None,
+)
+
+server_errors = Counter("gym_http_server_errors_total", "Number of HTTP 5xx responses.")
+
+
+def record_server_error(info: metrics.Info):
+    if info.modified_status == "5xx":
+        server_errors.inc()
+
+
+instrumentator = Instrumentator(excluded_handlers=["^/health$", "^/metrics$"])
+instrumentator.add(metrics.default(), record_server_error).instrument(app).expose(
+    app, include_in_schema=False
 )
 
 app.add_middleware(

@@ -8,6 +8,8 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from fastapi.middleware.cors import CORSMiddleware
+from prometheus_client import Counter
+from prometheus_fastapi_instrumentator import Instrumentator, metrics
 
 # Ensure local imports work when run as script or module
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -50,6 +52,19 @@ def create_access_token(user: User) -> str:
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
 
 app = FastAPI(title="User Service - Gym SOA", version="1.0.0")
+
+server_errors = Counter("gym_http_server_errors_total", "Number of HTTP 5xx responses.")
+
+
+def record_server_error(info: metrics.Info):
+    if info.modified_status == "5xx":
+        server_errors.inc()
+
+
+instrumentator = Instrumentator(excluded_handlers=["^/health$", "^/metrics$"])
+instrumentator.add(metrics.default(), record_server_error).instrument(app).expose(
+    app, include_in_schema=False
+)
 
 app.add_middleware(
     CORSMiddleware,

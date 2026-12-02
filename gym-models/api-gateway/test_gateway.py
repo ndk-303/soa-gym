@@ -15,6 +15,45 @@ from config import settings
 
 client = TestClient(app)
 
+
+def test_gateway_exposes_http_metrics():
+    assert client.get("/").status_code == 200
+    first_scrape = client.get("/metrics")
+    assert first_scrape.status_code == 200
+    assert 'http_requests_total{handler="/",method="GET",status="2xx"}' in first_scrape.text
+    assert "http_request_duration_seconds_bucket" in first_scrape.text
+
+    unavailable = AsyncMock(side_effect=httpx.ConnectError("offline"))
+    with patch("httpx.AsyncClient.get", new=unavailable):
+        assert client.get("/health").status_code == 200
+
+    second_scrape = client.get("/metrics")
+    assert second_scrape.status_code == 200
+    assert [
+        line for line in second_scrape.text.splitlines() if line.startswith("http_requests_total{")
+    ] == [
+        line for line in first_scrape.text.splitlines() if line.startswith("http_requests_total{")
+    ]
+
+
+def test_gateway_counts_first_server_error():
+    def server_errors():
+        response = client.get("/metrics")
+        assert response.status_code == 200
+        sample = next(
+            line for line in response.text.splitlines()
+            if line.startswith("gym_http_server_errors_total ")
+        )
+        return float(sample.split()[1])
+
+    before = server_errors()
+    unavailable = AsyncMock(side_effect=httpx.ConnectError("offline"))
+    with patch("httpx.AsyncClient.request", new=unavailable):
+        response = client.get("/api/gym-classes", headers=get_auth_headers())
+    assert response.status_code == 503
+    assert server_errors() == before + 1
+
+
 def get_auth_headers(role="admin"):
     payload = {"sub": "1", "email": "admin@gym.com", "role": role}
     token = jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
