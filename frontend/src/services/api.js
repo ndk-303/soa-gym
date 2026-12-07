@@ -1,6 +1,6 @@
 import axios from 'axios'
 
-const API_BASE_URL = 'http://127.0.0.1:8000'
+const API_BASE_URL = '/api'
 
 const apiClient = axios.create({
   baseURL: API_BASE_URL,
@@ -37,8 +37,8 @@ apiClient.interceptors.response.use(
 )
 
 export const authApi = {
-  login: (credentials) => apiClient.post('/api/users/login', credentials),
-  getMe: () => apiClient.get('/api/auth/me'),
+  login: (credentials) => apiClient.post('/users/login', credentials),
+  getMe: () => apiClient.get('/auth/me'),
 }
 
 export const usersApi = {
@@ -60,7 +60,7 @@ export const plansApi = {
 
 export const membersApi = {
   getAll: () => apiClient.get('/members'),
-  getDetailed: () => apiClient.get('/api/composite/members'),
+  getDetailed: () => apiClient.get('/composite/members'),
   getById: (id) => apiClient.get(`/members/${id}`),
   create: (data) => apiClient.post('/members', data),
   update: (id, data) => apiClient.put(`/members/${id}`, data),
@@ -69,7 +69,7 @@ export const membersApi = {
 
 export const classesApi = {
   getAll: () => apiClient.get('/gym-classes'),
-  getDetailed: () => apiClient.get('/api/composite/classes'),
+  getDetailed: () => apiClient.get('/composite/classes'),
   getById: (id) => apiClient.get(`/gym-classes/${id}`),
   create: (data) => apiClient.post('/gym-classes', data),
   update: (id, data) => apiClient.put(`/gym-classes/${id}`, data),
@@ -78,7 +78,7 @@ export const classesApi = {
 
 export const slotsApi = {
   getAll: () => apiClient.get('/class-slots'),
-  getDetailed: () => apiClient.get('/api/composite/slots'),
+  getDetailed: () => apiClient.get('/composite/slots'),
   getById: (id) => apiClient.get(`/class-slots/${id}`),
   create: (data) => apiClient.post('/class-slots', data),
   update: (id, data) => apiClient.put(`/class-slots/${id}`, data),
@@ -87,7 +87,7 @@ export const slotsApi = {
 
 export const bookingsApi = {
   getAll: () => apiClient.get('/bookings'),
-  getDetailed: () => apiClient.get('/api/composite/bookings'),
+  getDetailed: () => apiClient.get('/composite/bookings'),
   getById: (id) => apiClient.get(`/bookings/${id}`),
   create: (data) => apiClient.post('/bookings', data),
   update: (id, data) => apiClient.put(`/bookings/${id}`, data),
@@ -96,7 +96,7 @@ export const bookingsApi = {
 
 export const invoicesApi = {
   getAll: () => apiClient.get('/invoices'),
-  getDetailed: () => apiClient.get('/api/composite/invoices'),
+  getDetailed: () => apiClient.get('/composite/invoices'),
   getById: (id) => apiClient.get(`/invoices/${id}`),
   create: (data) => apiClient.post('/invoices', data),
   update: (id, data) => apiClient.put(`/invoices/${id}`, data),
@@ -105,7 +105,7 @@ export const invoicesApi = {
 
 export const paymentsApi = {
   getAll: () => apiClient.get('/payments'),
-  getDetailed: () => apiClient.get('/api/composite/payments'),
+  getDetailed: () => apiClient.get('/composite/payments'),
   getById: (id) => apiClient.get(`/payments/${id}`),
   create: (data) => apiClient.post('/payments', data),
   update: (id, data) => apiClient.put(`/payments/${id}`, data),
@@ -114,19 +114,19 @@ export const paymentsApi = {
 
 export const vnpayApi = {
   register: (memberId, planId) =>
-    apiClient.post('/api/payments/vnpay/register', { member_id: memberId, plan_id: planId }),
+    apiClient.post('/payments/vnpay/register', { member_id: memberId, plan_id: planId }),
   activateMembership: (invoiceId) =>
-    apiClient.post(`/api/payments/vnpay/activate/${invoiceId}`),
+    apiClient.post(`/payments/vnpay/activate/${invoiceId}`),
   createPaymentUrl: (invoiceId, amount) =>
     apiClient.post(
-      '/api/payments/vnpay/create',
+      '/payments/vnpay/create',
       amount ? { invoice_id: invoiceId, amount } : { invoice_id: invoiceId }
     ),
 }
 
 export const attendanceApi = {
   getAll: () => apiClient.get('/attendance'),
-  getDetailed: () => apiClient.get('/api/composite/attendance'),
+  getDetailed: () => apiClient.get('/composite/attendance'),
   getById: (id) => apiClient.get(`/attendance/${id}`),
   create: (data) => apiClient.post('/attendance', data),
   update: (id, data) => apiClient.put(`/attendance/${id}`, data),
@@ -134,13 +134,13 @@ export const attendanceApi = {
 }
 
 export const compositeApi = {
-  getBookings: () => apiClient.get('/api/composite/bookings'),
-  getInvoices: () => apiClient.get('/api/composite/invoices'),
-  getPayments: () => apiClient.get('/api/composite/payments'),
-  getAttendance: () => apiClient.get('/api/composite/attendance'),
-  getClasses: () => apiClient.get('/api/composite/classes'),
-  getMembers: () => apiClient.get('/api/composite/members'),
-  getSlots: () => apiClient.get('/api/composite/slots'),
+  getBookings: () => apiClient.get('/composite/bookings'),
+  getInvoices: () => apiClient.get('/composite/invoices'),
+  getPayments: () => apiClient.get('/composite/payments'),
+  getAttendance: () => apiClient.get('/composite/attendance'),
+  getClasses: () => apiClient.get('/composite/classes'),
+  getMembers: () => apiClient.get('/composite/members'),
+  getSlots: () => apiClient.get('/composite/slots'),
 }
 
 export default apiClient

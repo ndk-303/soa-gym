@@ -30,7 +30,7 @@ frontend/
 │   │   ├── InvoicesPage.jsx# Quản lý hóa đơn
 │   │   └── PaymentsPage.jsx# Quản lý thanh toán
 │   ├── services/
-│   │   └── api.js          # API Client kết nối http://127.0.0.1:8000
+│   │   └── api.js          # API Client gọi /api cùng origin
 │   ├── App.jsx             # Component chính điều phối tab & layout
 │   ├── index.css           # Custom styling
 │   └── main.jsx            # Entry point với Bootstrap CSS
@@ -44,7 +44,7 @@ frontend/
 ### 1. Khởi động Backend trước:
 ```bash
 cd soa-gym-gk/gym-models
-uvicorn main:app --reload --port 8000
+python run_all.py
 ```
 Backend API docs: http://127.0.0.1:8000/docs
 
@@ -53,4 +53,7 @@ Backend API docs: http://127.0.0.1:8000/docs
 cd soa-gym-gk/frontend
 npm run dev
 ```
+
+Vite chuyển tiếp `/api` tới gateway tại `http://127.0.0.1:8000`. Khi chạy
+Docker, Nginx trong container frontend chuyển tiếp `/api` tới gateway.
 Truy cập: `http://localhost:5173`

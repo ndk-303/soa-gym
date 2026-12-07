@@ -67,11 +67,18 @@ pytest test_e2e_system.py -v
 
 ## 5. Chạy hệ thống bằng Docker Compose
 
-Từ thư mục gốc repository, tạo cấu hình Billing nếu chưa có rồi khởi chạy:
+Từ thư mục gốc repository, tạo hai file cấu hình và đặt secret riêng:
 
 ```bash
+cp .env.example .env
 [ -f gym-models/.env ] || cp gym-models/.env.example gym-models/.env
-docker compose up --build
+```
+
+Trong `.env` ở gốc, thay `JWT_SECRET_KEY` và `GRAFANA_ADMIN_PASSWORD` bằng hai
+giá trị khác nhau, mỗi giá trị tạo bằng `openssl rand -hex 32`. Sau đó:
+
+```bash
+docker compose up --build -d
 ```
 
 Docker Compose chạy 6 microservice, 1 API Gateway, frontend, Prometheus và Grafana trên mạng `gym-network`.
@@ -86,11 +93,9 @@ SQLite của mỗi service được lưu trong một named volume riêng.
 
 ### Giám sát và demo
 
-Grafana tự nạp nguồn dữ liệu Prometheus và dashboard. Tài khoản cục bộ mặc định là
-`admin` / `admin`. Để đặt mật khẩu khác cho lần khởi tạo đầu tiên, khai báo
-`GRAFANA_ADMIN_PASSWORD` trong môi trường shell hoặc trong file `.env` tại thư mục
-gốc repository trước khi chạy Compose. Grafana đã khởi tạo sẽ dùng mật khẩu được
-lưu trong volume của nó.
+Grafana tự nạp nguồn dữ liệu Prometheus và dashboard. Đăng nhập bằng user `admin`
+và `GRAFANA_ADMIN_PASSWORD` trong `.env` ở gốc. Biến mật khẩu chỉ áp dụng khi
+Grafana khởi tạo lần đầu; mật khẩu sau đó được lưu trong volume của Grafana.
 
 1. Đợi Prometheus thu thập metrics, sau đó kiểm tra cả 7 target đều `UP` trong trang
    Targets. Mỗi target tương ứng với Gateway hoặc một microservice.
@@ -118,6 +123,65 @@ Xóa các volume dữ liệu SQLite, Prometheus và Grafana:
 ```bash
 docker compose down -v
 ```
+
+### Deploy lên EC2 với domain
+
+Các cổng Compose chỉ bind vào `127.0.0.1` trên EC2. Cấu hình DNS bản ghi A trỏ
+domain tới IP public hoặc Elastic IP của EC2; mở inbound TCP 80 và 443 trong
+Security Group. Chỉ cho SSH từ IP quản trị; không mở các cổng service hay monitoring.
+
+1. Cài Docker Compose plugin, Nginx và Certbot với plugin Nginx trên EC2.
+2. Tạo `.env` ở gốc như hướng dẫn trên. Trong `gym-models/.env`, giữ thông tin
+   VNPay sandbox của bạn và sửa:
+
+   ```dotenv
+   VNPAY_RETURN_URL=https://gym.example.com/api/payments/vnpay/return
+   FRONTEND_URL=https://gym.example.com
+   ```
+
+   Thay `gym.example.com` bằng domain thực tế. Không commit hai file `.env`.
+   **Trước khi mở ứng dụng ra Internet:** database user mới tự tạo các tài khoản
+   demo `admin@gym.com`, `trainer.nam@gym.com`, `member.an@gym.com` với mật khẩu
+   `password123`. Sau khi chạy Compose, dùng SSH tunnel tới cổng 5173 để đăng
+   nhập và đổi mật khẩu từng tài khoản hoặc vô hiệu hóa tài khoản không dùng.
+   Với database đã tồn tại, kiểm tra và xử lý cả các tài khoản demo cũ; khởi
+   động lại hay đổi JWT secret không làm thay đổi mật khẩu trong database.
+3. Khởi chạy `docker compose up --build -d`. Trên Nginx của EC2, tạo server
+   HTTP sau, thay domain, kiểm tra `sudo nginx -t` và reload Nginx:
+
+   ```nginx
+   server {
+       listen 80;
+       server_name gym.example.com;
+
+       location / {
+           proxy_pass http://127.0.0.1:5173;
+           proxy_set_header Host $host;
+           proxy_set_header X-Real-IP $remote_addr;
+           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+           proxy_set_header X-Forwarded-Proto $scheme;
+       }
+   }
+   ```
+
+   Nếu EC2 đã có Nginx hoặc reverse proxy, tích hợp vào cấu hình hiện tại thay
+   vì tạo server trùng domain. Đảm bảo cổng 80/443 không bị service khác chiếm.
+4. Sau khi DNS hoạt động, chạy `sudo certbot --nginx -d gym.example.com` để
+   cấp HTTPS và cấu hình chuyển hướng HTTP. Kiểm tra gia hạn bằng
+   `sudo certbot renew --dry-run`.
+5. Mở `https://gym.example.com`, đăng nhập và kiểm tra các chức năng; nếu dùng
+   VNPay, thực hiện một giao dịch sandbox và kiểm tra URL quay về. Kiểm tra
+   `docker compose ps` và `docker compose logs` nếu gặp lỗi.
+
+Để xem monitoring từ máy cá nhân, tạo SSH tunnel (thay user và địa chỉ EC2):
+
+```bash
+ssh -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 user@ec2-host
+```
+
+Sau đó mở `http://localhost:3000` và `http://localhost:9090/targets`. SQLite,
+Grafana và Prometheus dùng named volumes; cần sao lưu dữ liệu và không dùng
+`docker compose down -v` nếu muốn giữ dữ liệu.
 
 ## 6. VNPay Sandbox
 

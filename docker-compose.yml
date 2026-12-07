@@ -7,8 +7,9 @@ services:
     environment:
       ENVIRONMENT: production
       DATABASE_URL: sqlite:////data/user.db
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in the root .env}
     ports:
-      - "8001:8001"
+      - "127.0.0.1:8001:8001"
     volumes:
       - user-data:/data
     networks:
@@ -22,7 +23,7 @@ services:
       ENVIRONMENT: production
       DATABASE_URL: sqlite:////data/membership.db
     ports:
-      - "8002:8002"
+      - "127.0.0.1:8002:8002"
     volumes:
       - membership-data:/data
     networks:
@@ -36,7 +37,7 @@ services:
       ENVIRONMENT: production
       DATABASE_URL: sqlite:////data/class.db
     ports:
-      - "8003:8003"
+      - "127.0.0.1:8003:8003"
     volumes:
       - class-data:/data
     networks:
@@ -52,7 +53,7 @@ services:
       CLASS_SERVICE_URL: http://class-service:8003
       MEMBERSHIP_SERVICE_URL: http://membership-service:8002
     ports:
-      - "8004:8004"
+      - "127.0.0.1:8004:8004"
     volumes:
       - booking-data:/data
     depends_on:
@@ -72,7 +73,7 @@ services:
       DATABASE_URL: sqlite:////data/billing.db
       MEMBERSHIP_SERVICE_URL: http://membership-service:8002
     ports:
-      - "8005:8005"
+      - "127.0.0.1:8005:8005"
     volumes:
       - billing-data:/data
     depends_on:
@@ -89,7 +90,7 @@ services:
       DATABASE_URL: sqlite:////data/attendance.db
       MEMBERSHIP_SERVICE_URL: http://membership-service:8002
     ports:
-      - "8006:8006"
+      - "127.0.0.1:8006:8006"
     volumes:
       - attendance-data:/data
     depends_on:
@@ -105,7 +106,8 @@ services:
       ENVIRONMENT: production
       GATEWAY_HOST: 0.0.0.0
       GATEWAY_PORT: 8000
-      CORS_ORIGINS: http://localhost:5173,http://localhost:3000
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in the root .env}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
       USER_SERVICE_URL: http://user-service:8001
       MEMBERSHIP_SERVICE_URL: http://membership-service:8002
       CLASS_SERVICE_URL: http://class-service:8003
@@ -113,7 +115,7 @@ services:
       BILLING_SERVICE_URL: http://billing-service:8005
       ATTENDANCE_SERVICE_URL: http://attendance-service:8006
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       - user-service
       - membership-service
@@ -129,7 +131,7 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
     ports:
-      - "5173:80"
+      - "127.0.0.1:5173:80"
     depends_on:
       - api-gateway
     networks:
@@ -148,7 +150,7 @@ services:
   grafana:
     image: grafana/grafana:13.2.1
     environment:
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in the root .env}
     ports:
       - "127.0.0.1:3000:3000"
     volumes:
