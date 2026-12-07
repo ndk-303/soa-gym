@@ -77,6 +77,12 @@ cp .env.example .env
 Trong `.env` ở gốc, thay `JWT_SECRET_KEY` và `GRAFANA_ADMIN_PASSWORD` bằng hai
 giá trị khác nhau, mỗi giá trị tạo bằng `openssl rand -hex 32`. Sau đó:
 
+File `gym-models/.env` chứa cấu hình VNPay dùng chung cho backend chạy local
+và billing container. Các cổng, URL nội bộ và database local đã có mặc định
+trong code; chỉ thêm biến tương ứng khi cần thay đổi. Không đặt
+`BILLING_DATABASE_URL` cho cấu hình Compose mặc định vì biến này ưu tiên hơn
+`DATABASE_URL` và có thể khiến billing không dùng volume dữ liệu của container.
+
 ```bash
 docker compose up --build -d
 ```
