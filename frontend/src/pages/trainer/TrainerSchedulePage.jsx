@@ -12,6 +12,7 @@ export default function TrainerSchedulePage() {
   const [bookings, setBookings] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const [failedResources, setFailedResources] = useState([])
 
   const [searchTerm, setSearchTerm] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
@@ -29,11 +30,19 @@ export default function TrainerSchedulePage() {
         bookingsApi.getDetailed(),
       ])
 
-      if (classesRes.status === 'fulfilled') setClasses(classesRes.value.data || [])
-      if (slotsRes.status === 'fulfilled') setSlots(slotsRes.value.data || [])
-      if (bookingsRes.status === 'fulfilled') setBookings(bookingsRes.value.data || [])
+      const results = [classesRes, slotsRes, bookingsRes]
+      const names = ['lớp học', 'ca tập', 'đặt chỗ']
+      const failed = results.flatMap((result, index) =>
+        result.status === 'rejected' || !Array.isArray(result.value?.data) ? [names[index]] : [],
+      )
+      setFailedResources(failed)
+      if (failed.length) setError(`Không thể tải dữ liệu: ${failed.join(', ')}. Vui lòng làm mới để thử lại.`)
+      if (classesRes.status === 'fulfilled' && Array.isArray(classesRes.value.data)) setClasses(classesRes.value.data)
+      if (slotsRes.status === 'fulfilled' && Array.isArray(slotsRes.value.data)) setSlots(slotsRes.value.data)
+      if (bookingsRes.status === 'fulfilled' && Array.isArray(bookingsRes.value.data)) setBookings(bookingsRes.value.data)
     } catch {
-      setError('Lỗi khi tải lịch giảng dạy')
+      setFailedResources(['lớp học', 'ca tập', 'đặt chỗ'])
+      setError('Không thể tải lịch giảng dạy. Vui lòng làm mới để thử lại.')
     } finally {
       setLoading(false)
     }
@@ -99,6 +108,15 @@ export default function TrainerSchedulePage() {
     )
   }, [selectedSlotForTrainees, bookings])
 
+  if (error && failedResources.some((name) => ['lớp học', 'ca tập'].includes(name))) {
+    return (
+      <div>
+        <ManagementHeader title="Lịch dạy & Ca tập của tôi" onRefresh={loadData} loading={loading} />
+        <div className="management-error" role="alert">{error}</div>
+      </div>
+    )
+  }
+
   return (
     <div>
       <ManagementHeader
@@ -117,13 +135,13 @@ export default function TrainerSchedulePage() {
 
       <ManagementFilterBar
         searchPlaceholder="Tìm theo tên lớp, bộ môn, mã ca..."
-        searchValue={searchTerm}
+        searchTerm={searchTerm}
         onSearchChange={setSearchTerm}
         filterValue={statusFilter}
         onFilterChange={setStatusFilter}
         filterOptions={statusOptions}
         onReset={handleResetFilter}
-        matchCount={filteredSlots.length}
+        filteredCount={filteredSlots.length}
         totalCount={mySlots.length}
       />
 
@@ -161,8 +179,8 @@ export default function TrainerSchedulePage() {
           const slotBookings = bookings.filter(
             (b) => Number(b.slot_id) === Number(slot.id) && b.status === 'confirmed',
           )
-          const enrolledCount = slot.current_bookings || slotBookings.length
-          const maxCapacity = slot.max_capacity || 20
+          const enrolledCount = slot.current_bookings ?? (failedResources.includes('đặt chỗ') ? null : slotBookings.length)
+          const maxCapacity = slot.max_capacity ?? 20
 
           return (
             <tr key={slot.id}>
@@ -183,11 +201,11 @@ export default function TrainerSchedulePage() {
               <td>
                 <span
                   className={`slot-capacity-pill ${
-                    enrolledCount >= maxCapacity ? 'is-full' : 'is-available'
+                    enrolledCount === null ? '' : enrolledCount >= maxCapacity ? 'is-full' : 'is-available'
                   }`}
                 >
                   <i className="bi bi-people-fill me-1"></i>
-                  {enrolledCount} / {maxCapacity} chỗ
+                  {enrolledCount ?? 'Không có dữ liệu'} / {maxCapacity} chỗ
                 </span>
               </td>
               <td>
@@ -198,11 +216,12 @@ export default function TrainerSchedulePage() {
                   type="button"
                   className="management-secondary-button"
                   style={{ height: '30px', fontSize: '12.5px', padding: '0 10px' }}
+                  disabled={failedResources.includes('đặt chỗ')}
                   onClick={() => setSelectedSlotForTrainees(slot)}
                   title="Xem danh sách học viên đăng ký ca này"
                 >
                   <i className="bi bi-people"></i>
-                  <span>Học viên ({enrolledCount})</span>
+                  <span>Học viên ({enrolledCount ?? 'không có dữ liệu'})</span>
                 </button>
               </td>
             </tr>
@@ -211,7 +230,7 @@ export default function TrainerSchedulePage() {
       </ManagementTable>
 
       {/* Trainees Enrolled in Selected Slot Modal */}
-      {selectedSlotForTrainees && (
+      {selectedSlotForTrainees && !failedResources.includes('đặt chỗ') && (
         <ManagementModal
           title={`Danh sách học viên ca tập #${selectedSlotForTrainees.id}`}
           isOpen={Boolean(selectedSlotForTrainees)}
@@ -231,7 +250,7 @@ export default function TrainerSchedulePage() {
               </div>
               <div className="text-end">
                 <span className="badge bg-primary text-white">
-                  Đã đăng ký: {selectedSlotForTrainees.current_bookings || slotTrainees.length} / {selectedSlotForTrainees.max_capacity || 20} chỗ
+                  Đã đăng ký: {selectedSlotForTrainees.current_bookings ?? slotTrainees.length} / {selectedSlotForTrainees.max_capacity ?? 20} chỗ
                 </span>
               </div>
             </div>

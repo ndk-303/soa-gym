@@ -39,7 +39,7 @@ export default function UsersPage() {
       const res = await usersApi.getAll()
       setUsers(res.data)
     } catch (err) {
-      setError(err.message || 'Lỗi khi tải danh sách người dùng')
+      setError(err.message || 'Không thể tải danh sách người dùng. Vui lòng thử lại.')
     } finally {
       setLoading(false)
     }
@@ -127,7 +127,7 @@ export default function UsersPage() {
       handleCloseModal()
       fetchUsers()
     } catch (err) {
-      setFormError(err.response?.data?.detail || err.message || 'Lỗi xử lý')
+      setFormError(err.message || 'Không thể lưu dữ liệu. Vui lòng thử lại.')
     } finally {
       setSubmitting(false)
     }
@@ -147,8 +147,7 @@ export default function UsersPage() {
       fetchUsers()
     } catch (err) {
       setDeleteConfirm({ isOpen: false, id: null, loading: false })
-      const errorMsg = 'Lỗi xóa: ' + (err.response?.data?.detail || err.message)
-      setError(errorMsg)
+      const errorMsg = err.message || 'Không thể xóa. Vui lòng thử lại.'
       toast.error(errorMsg)
     }
   }
@@ -224,6 +223,7 @@ export default function UsersPage() {
           { key: 'actions', label: 'Hành động', width: '12%', align: 'center' },
         ]}
         loading={loading}
+        error={error}
         loadingMessage="Đang tải dữ liệu Users từ API..."
         isEmpty={users.length === 0 || filteredUsers.length === 0}
         emptyMessage={users.length === 0 ? 'Chưa có dữ liệu tài khoản nào' : 'Không tìm thấy tài khoản nào phù hợp với bộ lọc'}
@@ -355,7 +355,7 @@ export default function UsersPage() {
       <ConfirmDialog
         isOpen={deleteConfirm.isOpen}
         title="Xóa tài khoản người dùng"
-        message={`Tài khoản #${deleteConfirm.id} và toàn bộ quyền đăng nhập liên kết sẽ bị xóa vĩnh viễn khỏi hệ thống. Hành động này không thể hoàn tác.`}
+        message={`Bạn có chắc muốn xóa tài khoản #${deleteConfirm.id}? Dữ liệu liên quan có thể ngăn thao tác này.`}
         confirmText="Xóa tài khoản"
         cancelText="Giữ lại"
         variant="danger"

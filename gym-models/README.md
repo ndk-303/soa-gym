@@ -63,6 +63,21 @@ File `run_all.bat` sẽ tự động kích hoạt môi trường và khởi ch�
 cd gym-models
 pytest test_e2e_system.py -v
 ```
+
+### Trạng thái lỗi và khôi phục
+
+- Thông báo trên giao diện sử dụng tiếng Việt. Khi phiên đăng nhập hết hạn,
+  người dùng cần đăng nhập lại.
+- Nếu không tải được dữ liệu, hãy dùng nút **Thử lại** hoặc **Làm mới** sau khi
+  dịch vụ phục hồi. Không xem dữ liệu chưa tải được là danh sách trống.
+- Khi ca tập hết chỗ, trạng thái **danh sách chờ** không đồng nghĩa với đã có
+  chỗ xác nhận. Kiểm tra lại trạng thái đặt chỗ trước khi đến tập.
+- Nếu VNPay báo đã thanh toán nhưng gói chưa kích hoạt, mở lịch sử giao dịch
+  và chọn **Thử kích hoạt lại**. Không thanh toán lần nữa cho giao dịch đó.
+- Nếu chưa xác minh được kết quả VNPay, hệ thống không tạo lượt thanh toán
+  mới để tránh thanh toán trùng. Thử kiểm tra lại hoặc liên hệ phòng tập.
+  Billing sử dụng `VNPAY_QUERY_URL` để đối soát; mặc định là endpoint
+  Sandbox. Khi triển khai môi trường khác, cấu hình URL phù hợp với VNPay.
 ---
 
 ## 5. Chạy hệ thống bằng Docker Compose

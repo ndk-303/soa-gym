@@ -19,7 +19,7 @@ export async function resolveCurrentMember(user) {
         membership_plan_id: null,
       })
       member = createRes.data
-    } else if (user.full_name && (!member.full_name || member.full_name === user.email.split('@')[0])) {
+    } else if (user.full_name && (!member.full_name || (user.email && member.full_name === user.email.split('@')[0]))) {
       // Auto-sync full_name if member had dummy name
       try {
         const updateRes = await membersApi.update(member.id, {
@@ -37,13 +37,6 @@ export async function resolveCurrentMember(user) {
     return member
   } catch (err) {
     console.error('Failed to resolve member profile:', err)
-    return {
-      id: user.id,
-      user_id: user.id,
-      full_name: defaultFullName,
-      email: user.email,
-      status: 'active',
-      membership_plan_id: null,
-    }
+    throw err
   }
 }

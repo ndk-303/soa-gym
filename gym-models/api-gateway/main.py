@@ -273,14 +273,21 @@ def get_proxy_client() -> Tuple[httpx.AsyncClient, bool]:
     return httpx.AsyncClient(timeout=10.0), True
 
 
-async def fetch_json(client: httpx.AsyncClient, url: str) -> Any:
+async def fetch_json(client: httpx.AsyncClient, url: str, *, required: bool = True) -> Any:
     try:
-        r = await client.get(url, timeout=5.0)
-        if r.status_code == 200:
-            return r.json()
-        return None
-    except Exception:
-        return None
+        response = await client.get(url, timeout=5.0)
+        response.raise_for_status()
+        data = response.json()
+        if required and not isinstance(data, list):
+            raise ValueError("Invalid upstream response")
+        return data
+    except (httpx.HTTPError, ValueError):
+        if not required:
+            return None
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Dịch vụ cần thiết tạm thời không khả dụng. Vui lòng thử lại sau.",
+        ) from None
 
 
 @app.get("/api/composite/bookings")
@@ -537,7 +544,7 @@ async def aggregated_openapi():
     client, should_close = get_proxy_client()
     try:
         specs = await asyncio.gather(
-            *[fetch_json(client, f"{base_url}/openapi.json") for _, _, base_url in SERVICE_DOCS_SOURCES]
+            *[fetch_json(client, f"{base_url}/openapi.json", required=False) for _, _, base_url in SERVICE_DOCS_SOURCES]
         )
     finally:
         if should_close:
@@ -596,11 +603,11 @@ async def reverse_proxy(
 ):
     # Ignore favicon and docs paths from proxying
     if full_path in ("favicon.ico", "docs", "redoc", "openapi.json"):
-        raise HTTPException(status_code=404, detail="Not found")
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài nguyên.")
 
     match = match_service_url("/" + full_path)
     if not match:
-        raise HTTPException(status_code=404, detail=f"No microservice registered for route '/{full_path}'")
+        raise HTTPException(status_code=404, detail="Không tìm thấy dịch vụ cho đường dẫn này.")
 
     base_url, target_path = match
     target_url = f"{base_url}{target_path}"
@@ -629,6 +636,12 @@ async def reverse_proxy(
             content=body,
         )
 
+        if resp.status_code >= 500:
+            return JSONResponse(
+                status_code=resp.status_code,
+                content={"detail": "Dịch vụ đang gặp sự cố. Vui lòng thử lại sau."},
+            )
+
         filtered_headers = {
             k: v for k, v in resp.headers.items()
             if k.lower() not in ("content-length", "content-encoding", "transfer-encoding")
@@ -643,13 +656,13 @@ async def reverse_proxy(
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             content={
-                "detail": f"Microservice at '{base_url}' is currently unavailable. Please verify the service is running."
+                "detail": "Dịch vụ tạm thời không khả dụng. Vui lòng thử lại sau."
             },
         )
-    except httpx.HTTPError as exc:
+    except httpx.HTTPError:
         return JSONResponse(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            content={"detail": f"Gateway proxy error: {str(exc)}"},
+            content={"detail": "Không thể kết nối đến dịch vụ. Vui lòng thử lại sau."},
         )
     finally:
         if should_close:

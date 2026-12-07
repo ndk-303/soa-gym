@@ -13,6 +13,7 @@ export default function TrainerDashboard({ onTabChange }) {
   const [attendance, setAttendance] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const [failedResources, setFailedResources] = useState([])
 
   const loadData = useCallback(async () => {
     setLoading(true)
@@ -25,12 +26,20 @@ export default function TrainerDashboard({ onTabChange }) {
         attendanceApi.getDetailed(),
       ])
 
-      if (classesRes.status === 'fulfilled') setClasses(classesRes.value.data || [])
-      if (slotsRes.status === 'fulfilled') setSlots(slotsRes.value.data || [])
-      if (bookingsRes.status === 'fulfilled') setBookings(bookingsRes.value.data || [])
-      if (attendanceRes.status === 'fulfilled') setAttendance(attendanceRes.value.data || [])
+      const results = [classesRes, slotsRes, bookingsRes, attendanceRes]
+      const names = ['lớp học', 'ca tập', 'đặt chỗ', 'điểm danh']
+      const failed = results.flatMap((result, index) =>
+        result.status === 'rejected' || !Array.isArray(result.value?.data) ? [names[index]] : [],
+      )
+      setFailedResources(failed)
+      if (failed.length) setError(`Không thể tải dữ liệu: ${failed.join(', ')}. Vui lòng làm mới để thử lại.`)
+      setClasses(classesRes.status === 'fulfilled' && Array.isArray(classesRes.value.data) ? classesRes.value.data : [])
+      setSlots(slotsRes.status === 'fulfilled' && Array.isArray(slotsRes.value.data) ? slotsRes.value.data : [])
+      setBookings(bookingsRes.status === 'fulfilled' && Array.isArray(bookingsRes.value.data) ? bookingsRes.value.data : [])
+      setAttendance(attendanceRes.status === 'fulfilled' && Array.isArray(attendanceRes.value.data) ? attendanceRes.value.data : [])
     } catch {
-      setError('Lỗi khi tải dữ liệu Huấn luyện viên')
+      setFailedResources(['lớp học', 'ca tập', 'đặt chỗ', 'điểm danh'])
+      setError('Không thể tải dữ liệu huấn luyện viên. Vui lòng làm mới để thử lại.')
     } finally {
       setLoading(false)
     }
@@ -128,7 +137,7 @@ export default function TrainerDashboard({ onTabChange }) {
           </div>
           <div>
             <div className="kpi-card-value">
-              {myClasses.length}
+              {failedResources.includes('lớp học') ? 'Không có dữ liệu' : myClasses.length}
             </div>
             <div className="kpi-card-label">Lớp học phụ trách</div>
           </div>
@@ -147,7 +156,7 @@ export default function TrainerDashboard({ onTabChange }) {
           </div>
           <div>
             <div className="kpi-card-value">
-              {mySlots.length}
+              {failedResources.some((name) => ['lớp học', 'ca tập'].includes(name)) ? 'Không có dữ liệu' : mySlots.length}
             </div>
             <div className="kpi-card-label">Ca tập được phân công</div>
           </div>
@@ -166,7 +175,7 @@ export default function TrainerDashboard({ onTabChange }) {
           </div>
           <div>
             <div className="kpi-card-value">
-              {confirmedBookingsCount}
+              {failedResources.some((name) => ['lớp học', 'ca tập', 'đặt chỗ'].includes(name)) ? 'Không có dữ liệu' : confirmedBookingsCount}
             </div>
             <div className="kpi-card-label">Lượt học viên đăng ký</div>
           </div>
@@ -185,7 +194,7 @@ export default function TrainerDashboard({ onTabChange }) {
           </div>
           <div>
             <div className="kpi-card-value">
-              {attendance.length}
+              {failedResources.includes('điểm danh') ? 'Không có dữ liệu' : attendance.length}
             </div>
             <div className="kpi-card-label">Lượt điểm danh toàn viện</div>
           </div>
@@ -216,7 +225,9 @@ export default function TrainerDashboard({ onTabChange }) {
               </button>
             </div>
 
-            {upcomingSlots.length === 0 ? (
+            {failedResources.some((name) => ['lớp học', 'ca tập'].includes(name)) ? (
+              <div className="management-empty">Không thể tải lịch dạy. Vui lòng làm mới để thử lại.</div>
+            ) : upcomingSlots.length === 0 ? (
               <div className="management-empty">
                 <i className="bi bi-calendar-x management-empty-icon"></i>
                 <p>Hiện bạn chưa có ca tập nào được phân công sắp tới</p>
@@ -258,13 +269,15 @@ export default function TrainerDashboard({ onTabChange }) {
                           <td>
                             <span
                               className={`slot-capacity-pill ${
-                                (slot.current_bookings || slotBookings.length) >= (slot.max_capacity || 20)
-                                  ? 'is-full'
-                                  : 'is-available'
+                                slot.current_bookings == null && failedResources.includes('đặt chỗ')
+                                  ? ''
+                                  : (slot.current_bookings ?? slotBookings.length) >= (slot.max_capacity ?? 20)
+                                    ? 'is-full'
+                                    : 'is-available'
                               }`}
                             >
                               <i className="bi bi-people-fill me-1"></i>
-                              {slot.current_bookings || slotBookings.length} / {slot.max_capacity || 20}
+                              {slot.current_bookings ?? (failedResources.includes('đặt chỗ') ? 'Không có dữ liệu' : slotBookings.length)} / {slot.max_capacity ?? 20}
                             </span>
                           </td>
                           <td style={{ paddingRight: '20px', textAlign: 'center' }}>
@@ -302,7 +315,9 @@ export default function TrainerDashboard({ onTabChange }) {
               </button>
             </div>
 
-            {myClasses.length === 0 ? (
+            {failedResources.includes('lớp học') ? (
+              <div className="management-empty">Không thể tải lớp học. Vui lòng làm mới để thử lại.</div>
+            ) : myClasses.length === 0 ? (
               <div className="management-empty">
                 <i className="bi bi-inbox management-empty-icon"></i>
                 <p>Bạn chưa được phân công lớp học nào</p>
@@ -327,7 +342,7 @@ export default function TrainerDashboard({ onTabChange }) {
                       <div className="trainer-card-stats">
                         <div className="trainer-stat-item">
                           <span className="trainer-stat-label">Tổng ca tập đã mở</span>
-                          <span className="trainer-stat-val">{classSlots.length} ca</span>
+                          <span className="trainer-stat-val">{failedResources.includes('ca tập') ? 'Không có dữ liệu' : `${classSlots.length} ca`}</span>
                         </div>
                         <div className="trainer-stat-item">
                           <span className="trainer-stat-label">Trạng thái dạy</span>

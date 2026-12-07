@@ -47,6 +47,7 @@ function MainLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [currentMember, setCurrentMember] = useState(null)
   const [memberLoading, setMemberLoading] = useState(false)
+  const [memberError, setMemberError] = useState(null)
 
   // Handle VNPay Sandbox redirect result once authenticated
   useEffect(() => {
@@ -60,11 +61,13 @@ function MainLayout() {
     if (vnpayStatus === 'success') {
       toastRef.current.success(invId ? `Thanh toán VNPay thành công cho Hóa đơn #${invId}!` : 'Thanh toán VNPay thành công!')
     } else if (vnpayStatus === 'activation_pending') {
-      toastRef.current.error('Thanh toán VNPay thành công nhưng gói tập chưa được kích hoạt. Vui lòng liên hệ phòng tập để được hỗ trợ.')
+      toastRef.current.error('Đã thanh toán nhưng gói tập chưa được kích hoạt. Vào Lịch sử giao dịch để thử kích hoạt lại; không thanh toán lại.')
     } else if (vnpayStatus === 'invalid_signature') {
       toastRef.current.error('Chữ ký xác thực VNPay không hợp lệ, giao dịch không được ghi nhận.')
     } else if (code === '24') {
       toastRef.current.error('Giao dịch thanh toán VNPay đã bị hủy.')
+    } else if (code === 'invoice_cancelled' || code === 'invoice_changed' || code === 'invalid_amount') {
+      toastRef.current.error('Không thể ghi nhận giao dịch vì hóa đơn đã thay đổi hoặc bị hủy. Nếu tài khoản đã bị trừ tiền, không thanh toán lại và liên hệ phòng tập.')
     } else {
       toastRef.current.error(`Thanh toán VNPay không thành công (Mã lỗi: ${code || '99'}).`)
     }
@@ -74,9 +77,16 @@ function MainLayout() {
   const loadCurrentMember = useCallback(async () => {
     if (!user) return
     setMemberLoading(true)
+    setMemberError(null)
     try {
       const member = await resolveCurrentMember(user)
+      if (!member) throw new Error('Không tìm thấy hồ sơ hội viên')
       setCurrentMember(member)
+      return member
+    } catch {
+      setCurrentMember(null)
+      setMemberError('Không thể tải hồ sơ hội viên. Vui lòng thử lại.')
+      return null
     } finally {
       setMemberLoading(false)
     }
@@ -210,6 +220,14 @@ function MainLayout() {
 
         <main className="app-main">
           <div className="app-content">
+            {memberError && !isAdmin && !isTrainer && (
+              <div className="management-error" role="alert">
+                <span>{memberError}</span>{' '}
+                <button type="button" className="management-secondary-button" onClick={loadCurrentMember} disabled={memberLoading}>
+                  Thử lại
+                </button>
+              </div>
+            )}
             <Suspense fallback={<LoadingSpinner message="Đang tải dữ liệu phân hệ..." />}>
               {renderContent()}
             </Suspense>

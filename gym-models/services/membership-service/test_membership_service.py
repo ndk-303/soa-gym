@@ -101,7 +101,7 @@ def test_duplicate_member_and_invalid_plan(client):
         "membership_plan_id": 999999,
     })
     assert bad_plan_res.status_code == 400
-    assert "plan" in bad_plan_res.json()["detail"].lower()
+    assert bad_plan_res.json()["detail"] == "Không tìm thấy gói hội viên."
 
     # 2. Create a valid member, then test duplicate user_id and duplicate email -> 409
     res = client.post("/members", json={
@@ -143,3 +143,25 @@ def test_duplicate_member_and_invalid_plan(client):
         assert dup_plan.status_code == 409
     finally:
         client.delete(f"/members/{member_id}")
+
+
+def test_database_errors_are_safe_and_rolled_back():
+    from unittest.mock import Mock
+    from fastapi import HTTPException
+    from sqlalchemy.exc import SQLAlchemyError
+    from main import _commit_with_rollback
+
+    db = Mock()
+    db.commit.side_effect = SQLAlchemyError("secret database details")
+    with pytest.raises(HTTPException) as error:
+        _commit_with_rollback(db)
+    db.rollback.assert_called_once()
+    assert error.value.status_code == 500
+    assert error.value.detail == "Không thể xử lý yêu cầu. Vui lòng thử lại sau."
+
+
+def test_validation_error_is_safe_and_vietnamese(client):
+    response = client.get("/members/not-an-id")
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["msg"] == "Dữ liệu không hợp lệ."
+    assert "input" not in response.json()["detail"][0]

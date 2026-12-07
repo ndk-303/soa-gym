@@ -247,6 +247,7 @@ const alignmentClasses = {
 export function ManagementTable({
   columns,
   loading,
+  error,
   loadingMessage,
   isEmpty,
   emptyMessage = 'Chưa có dữ liệu nào',
@@ -261,6 +262,8 @@ export function ManagementTable({
       <div className="management-table-scroll">
         {loading ? (
           <LoadingSpinner message={loadingMessage} />
+        ) : error ? (
+          <div className="management-empty">Không thể tải dữ liệu. Vui lòng thử tải lại.</div>
         ) : isEmpty ? (
           <div className="management-empty">
             <i className={`bi ${emptyIcon} management-empty-icon`}></i>

@@ -47,7 +47,7 @@ export default function InvoicesPage() {
       setInvoices(invoicesRes.data)
       setMembers(membersRes.data)
     } catch (err) {
-      setError(err.message || 'Lỗi khi tải danh sách hóa đơn')
+      setError(err.message || 'Không thể tải danh sách hóa đơn. Vui lòng thử lại.')
     } finally {
       setLoading(false)
     }
@@ -126,7 +126,7 @@ export default function InvoicesPage() {
       handleCloseModal()
       fetchData()
     } catch (err) {
-      setFormError(err.response?.data?.detail || err.message || 'Lỗi xử lý')
+      setFormError(err.message || 'Không thể lưu dữ liệu. Vui lòng thử lại.')
     } finally {
       setSubmitting(false)
     }
@@ -146,8 +146,7 @@ export default function InvoicesPage() {
       fetchData()
     } catch (err) {
       setDeleteConfirm({ isOpen: false, id: null, loading: false })
-      const errorMsg = 'Lỗi xóa: ' + (err.response?.data?.detail || err.message)
-      setError(errorMsg)
+      const errorMsg = err.message || 'Không thể xóa. Vui lòng thử lại.'
       toast.error(errorMsg)
     }
   }
@@ -222,6 +221,7 @@ export default function InvoicesPage() {
           ...(isAdmin ? [{ key: 'actions', label: 'Hành động', width: '11%', align: 'center' }] : []),
         ]}
         loading={loading}
+        error={error}
         loadingMessage="Đang tải dữ liệu Hóa đơn..."
         isEmpty={invoices.length === 0 || filteredInvoices.length === 0}
         emptyMessage={invoices.length === 0 ? 'Chưa có dữ liệu hóa đơn nào' : 'Không tìm thấy hóa đơn nào phù hợp với bộ lọc'}
@@ -352,7 +352,7 @@ export default function InvoicesPage() {
       <ConfirmDialog
         isOpen={deleteConfirm.isOpen}
         title="Hủy hóa đơn thanh toán"
-        message={`Hóa đơn #${deleteConfirm.id} sẽ bị xóa khỏi hệ thống tài chính. Dữ liệu thanh toán liên quan có thể cần đối soát lại.`}
+        message={`Bạn có chắc muốn xóa hóa đơn #${deleteConfirm.id}? Hóa đơn đăng ký VNPay không thể xóa tại đây; dữ liệu liên quan cũng có thể ngăn thao tác này.`}
         confirmText="Hủy hóa đơn"
         cancelText="Giữ lại"
         variant="danger"

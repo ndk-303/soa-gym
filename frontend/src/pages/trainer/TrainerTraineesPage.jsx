@@ -15,6 +15,7 @@ export default function TrainerTraineesPage() {
   const [attendance, setAttendance] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const [failedResources, setFailedResources] = useState([])
   const [checkingInId, setCheckingInId] = useState(null)
 
   const [searchTerm, setSearchTerm] = useState('')
@@ -31,12 +32,20 @@ export default function TrainerTraineesPage() {
         attendanceApi.getDetailed(),
       ])
 
-      if (classesRes.status === 'fulfilled') setClasses(classesRes.value.data || [])
-      if (slotsRes.status === 'fulfilled') setSlots(slotsRes.value.data || [])
-      if (bookingsRes.status === 'fulfilled') setBookings(bookingsRes.value.data || [])
-      if (attendanceRes.status === 'fulfilled') setAttendance(attendanceRes.value.data || [])
+      const results = [classesRes, slotsRes, bookingsRes, attendanceRes]
+      const names = ['lớp học', 'ca tập', 'đặt chỗ', 'điểm danh']
+      const failed = results.flatMap((result, index) =>
+        result.status === 'rejected' || !Array.isArray(result.value?.data) ? [names[index]] : [],
+      )
+      setFailedResources(failed)
+      if (failed.length) setError(`Không thể tải dữ liệu: ${failed.join(', ')}. Vui lòng làm mới để thử lại.`)
+      if (classesRes.status === 'fulfilled' && Array.isArray(classesRes.value.data)) setClasses(classesRes.value.data)
+      if (slotsRes.status === 'fulfilled' && Array.isArray(slotsRes.value.data)) setSlots(slotsRes.value.data)
+      if (bookingsRes.status === 'fulfilled' && Array.isArray(bookingsRes.value.data)) setBookings(bookingsRes.value.data)
+      if (attendanceRes.status === 'fulfilled' && Array.isArray(attendanceRes.value.data)) setAttendance(attendanceRes.value.data)
     } catch {
-      setError('Lỗi khi tải danh sách học viên')
+      setFailedResources(['lớp học', 'ca tập', 'đặt chỗ', 'điểm danh'])
+      setError('Không thể tải danh sách học viên. Vui lòng làm mới để thử lại.')
     } finally {
       setLoading(false)
     }
@@ -122,11 +131,20 @@ export default function TrainerTraineesPage() {
 
       toast.success(`Đã điểm danh thành công cho ${memberName}!`)
       await loadData()
-    } catch (err) {
-      toast.error(err.response?.data?.detail || 'Lỗi khi ghi nhận điểm danh')
+    } catch {
+      toast.error('Không thể ghi nhận điểm danh. Vui lòng thử lại.')
     } finally {
       setCheckingInId(null)
     }
+  }
+
+  if (error && failedResources.some((name) => ['lớp học', 'ca tập', 'đặt chỗ'].includes(name))) {
+    return (
+      <div>
+        <ManagementHeader title="Học viên & Đặt chỗ ca tập" onRefresh={loadData} loading={loading} />
+        <div className="management-error" role="alert">{error}</div>
+      </div>
+    )
   }
 
   return (
@@ -147,13 +165,13 @@ export default function TrainerTraineesPage() {
 
       <ManagementFilterBar
         searchPlaceholder="Tìm theo tên học viên, email, SĐT, lớp..."
-        searchValue={searchTerm}
+        searchTerm={searchTerm}
         onSearchChange={setSearchTerm}
         filterValue={statusFilter}
         onFilterChange={setStatusFilter}
         filterOptions={statusOptions}
         onReset={handleResetFilter}
-        matchCount={filteredBookings.length}
+        filteredCount={filteredBookings.length}
         totalCount={myBookings.length}
       />
 
@@ -233,7 +251,9 @@ export default function TrainerTraineesPage() {
                 <StatusBadge status={b.status} />
               </td>
               <td style={{ textAlign: 'center' }}>
-                {isAlreadyCheckedIn ? (
+                {failedResources.includes('điểm danh') ? (
+                  <span>Không có dữ liệu điểm danh</span>
+                ) : isAlreadyCheckedIn ? (
                   <span className="badge bg-success-subtle text-success border border-success-subtle px-2 py-1">
                     <i className="bi bi-check2-circle me-1"></i> Đã check-in
                   </span>

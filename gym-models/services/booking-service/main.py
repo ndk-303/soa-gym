@@ -58,9 +58,10 @@ def sync_increment_slot(slot_id: int) -> str:
     url = f"{settings.CLASS_SERVICE_URL}/class-slots/{slot_id}/increment-bookings"
     try:
         resp = httpx.patch(url, timeout=3.0)
-    except (httpx.ConnectError, httpx.ConnectTimeout):
-        # Fallback when class-service is offline (e.g. isolated unit test)
-        return "confirmed"
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Không thể kết nối dịch vụ lớp học. Vui lòng thử lại.")
+    except httpx.HTTPError:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Chưa xác định được kết quả cập nhật ca tập. Vui lòng kiểm tra trước khi thử lại.")
 
     if resp.status_code == 200:
         return "confirmed"
@@ -72,7 +73,7 @@ def sync_increment_slot(slot_id: int) -> str:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Ca tập đã bị hủy")
     raise HTTPException(
         status_code=status.HTTP_502_BAD_GATEWAY,
-        detail=f"Class service error ({resp.status_code})",
+        detail="Chưa xác định được kết quả cập nhật ca tập. Vui lòng kiểm tra trước khi thử lại.",
     )
 
 
@@ -80,9 +81,13 @@ def sync_decrement_slot(slot_id: int) -> None:
     """Compensating / cancellation call to decrement current_bookings in class-service."""
     url = f"{settings.CLASS_SERVICE_URL}/class-slots/{slot_id}/decrement-bookings"
     try:
-        httpx.patch(url, timeout=3.0)
+        resp = httpx.patch(url, timeout=3.0)
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Không thể kết nối dịch vụ lớp học. Vui lòng thử lại.")
     except httpx.HTTPError:
-        pass
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Chưa xác định được kết quả cập nhật ca tập. Vui lòng kiểm tra trước khi thử lại.")
+    if resp.status_code != 200:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Chưa xác định được kết quả cập nhật ca tập. Vui lòng kiểm tra trước khi thử lại.")
 
 
 def _next_waitlist_position(db: Session, slot_id: int) -> int:
@@ -97,17 +102,28 @@ def _next_waitlist_position(db: Session, slot_id: int) -> int:
     return (max_pos or 0) + 1
 
 
-def _commit_booking_tx(db: Session, compensate_slot_id: int = None) -> None:
-    """Commit booking transaction, running compensating decrement on class-service if DB commit fails."""
+def _commit_booking_tx(db: Session, compensate_slot_id: int = None, restore_slot_id: int = None) -> None:
+    """Commit a booking change and compensate completed capacity updates on failure."""
     try:
         db.commit()
-    except SQLAlchemyError as exc:
+    except SQLAlchemyError:
         db.rollback()
+        compensation_failed = False
         if compensate_slot_id is not None:
-            sync_decrement_slot(compensate_slot_id)
+            try:
+                sync_decrement_slot(compensate_slot_id)
+            except HTTPException:
+                compensation_failed = True
+        if restore_slot_id is not None:
+            try:
+                compensation_failed = (sync_increment_slot(restore_slot_id) != "confirmed") or compensation_failed
+            except HTTPException:
+                compensation_failed = True
+        if compensation_failed:
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Không thể đồng bộ số chỗ sau lỗi lưu dữ liệu. Vui lòng liên hệ phòng tập.")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Database error: {str(exc)}",
+            detail="Không thể lưu đặt chỗ. Vui lòng thử lại.",
         )
 
 
@@ -125,16 +141,18 @@ def _promote_first_waitlisted(db: Session, slot_id: int) -> None:
     if next_booking is None:
         return
 
-    try:
-        result = sync_increment_slot(slot_id)
-    except HTTPException:
-        return
+    result = sync_increment_slot(slot_id)
 
     if result == "confirmed":
         next_booking.status = "confirmed"
         next_booking.waitlist_position = None
         db.add(next_booking)
-        _commit_booking_tx(db, compensate_slot_id=slot_id)
+        try:
+            db.commit()
+        except SQLAlchemyError:
+            db.rollback()
+            sync_decrement_slot(slot_id)
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Không thể cập nhật hàng chờ.")
 
 
 @app.on_event("startup")
@@ -164,7 +182,7 @@ async def get_all_bookings(db: db_dependency):
 async def get_booking(db: db_dependency, id: int):
     booking = db.query(Booking).filter(Booking.id == id).first()
     if booking is None:
-        raise HTTPException(status_code=404, detail="Booking not found")
+        raise HTTPException(status_code=404, detail="Không tìm thấy đặt chỗ")
     return booking
 
 
@@ -219,7 +237,7 @@ def update_booking(db: db_dependency, id: int, booking_request: Booking_Request)
     with booking_lock:
         booking = db.query(Booking).filter(Booking.id == id).first()
         if booking is None:
-            raise HTTPException(status_code=404, detail="Booking not found")
+            raise HTTPException(status_code=404, detail="Không tìm thấy đặt chỗ")
 
         if booking_request.status != "cancelled":
             duplicate = (
@@ -259,21 +277,32 @@ def update_booking(db: db_dependency, id: int, booking_request: Booking_Request)
         elif target_status in ("waitlist", "waitlisted") and waitlist_pos is None:
             waitlist_pos = _next_waitlist_position(db, booking_request.slot_id)
 
-        booking.member_id = booking_request.member_id
-        booking.slot_id = booking_request.slot_id
-        booking.status = target_status
-        booking.waitlist_position = waitlist_pos
-        db.add(booking)
-        _commit_booking_tx(db, compensate_slot_id=incremented_slot_id)
-        db.refresh(booking)
-
         released_old_slot = (
             old_status == "confirmed"
             and (target_status != "confirmed" or old_slot_id != booking_request.slot_id)
         )
         if released_old_slot:
-            sync_decrement_slot(old_slot_id)
-            _promote_first_waitlisted(db, old_slot_id)
+            try:
+                sync_decrement_slot(old_slot_id)
+            except HTTPException:
+                if incremented_slot_id is not None:
+                    sync_decrement_slot(incremented_slot_id)
+                raise
+
+        booking.member_id = booking_request.member_id
+        booking.slot_id = booking_request.slot_id
+        booking.status = target_status
+        booking.waitlist_position = waitlist_pos
+        db.add(booking)
+        _commit_booking_tx(db, compensate_slot_id=incremented_slot_id,
+                           restore_slot_id=old_slot_id if released_old_slot else None)
+        db.refresh(booking)
+
+        if released_old_slot:
+            try:
+                _promote_first_waitlisted(db, old_slot_id)
+            except HTTPException as exc:
+                raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Đã cập nhật đặt chỗ nhưng không thể xác minh hàng chờ: {exc.detail} Vui lòng liên hệ phòng tập.")
             db.refresh(booking)
 
         return booking
@@ -284,18 +313,22 @@ def delete_booking(db: db_dependency, id: int):
     with booking_lock:
         booking = db.query(Booking).filter(Booking.id == id).first()
         if booking is None:
-            raise HTTPException(status_code=404, detail="Booking not found")
+            raise HTTPException(status_code=404, detail="Không tìm thấy đặt chỗ")
         slot_id = booking.slot_id
         was_confirmed = booking.status == "confirmed"
 
-        db.delete(booking)
-        _commit_booking_tx(db)
-
         if was_confirmed:
             sync_decrement_slot(slot_id)
-            _promote_first_waitlisted(db, slot_id)
+        db.delete(booking)
+        _commit_booking_tx(db, restore_slot_id=slot_id if was_confirmed else None)
 
-        return {"message": "Booking deleted successfully"}
+        if was_confirmed:
+            try:
+                _promote_first_waitlisted(db, slot_id)
+            except HTTPException as exc:
+                raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Đã hủy đặt chỗ nhưng không thể xác minh hàng chờ: {exc.detail} Vui lòng liên hệ phòng tập.")
+
+        return {"message": "Đã hủy đặt chỗ thành công"}
 
 
 if __name__ == "__main__":

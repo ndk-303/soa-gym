@@ -4,12 +4,11 @@ import hashlib
 import hmac
 import ipaddress
 import threading
-import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Annotated
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 import httpx
 from fastapi import FastAPI, HTTPException, Depends, Request
 from fastapi.responses import RedirectResponse
@@ -107,6 +106,16 @@ def _recalculate_invoice_in_tx(db: Session, invoice_id: int):
     db.add(invoice)
 
 
+def _claim_invoice_balance(db: Session, invoice: Invoice, delta: float):
+    claimed = db.query(Invoice).filter(
+        Invoice.id == invoice.id, Invoice.status == invoice.status,
+        Invoice.amount_paid == invoice.amount_paid, Invoice.amount == invoice.amount,
+    ).update({Invoice.amount_paid: Invoice.amount_paid + delta}, synchronize_session=False)
+    if not claimed:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Hóa đơn đã thay đổi. Vui lòng tải lại và thử lại.")
+
+
 def _vnpay_query_string(params: dict[str, str]) -> str:
     filtered = {
         k: str(v)
@@ -189,6 +198,87 @@ def _reject_registration_invoice(invoice: Invoice):
         raise HTTPException(status_code=400, detail="Registration invoices are managed by VNPay")
 
 
+def _query_vnpay_attempt(request: Request, transaction_ref: str, second_offset: int = 0) -> dict:
+    """Ask VNPay about an attempt before allowing an unreturned payment to retry."""
+    try:
+        timestamp = int(transaction_ref.split("T", 1)[1][:10]) + second_offset
+        transaction_date = datetime.fromtimestamp(timestamp, timezone.utc) + timedelta(hours=7)
+    except (IndexError, ValueError, OverflowError, OSError):
+        raise HTTPException(status_code=503, detail="Không thể kiểm tra giao dịch cũ. Vui lòng liên hệ phòng tập.")
+    now = datetime.now(timezone.utc) + timedelta(hours=7)
+    payload = {
+        "vnp_RequestId": uuid.uuid4().hex,
+        "vnp_Version": "2.1.0",
+        "vnp_Command": "querydr",
+        "vnp_TmnCode": settings.VNPAY_TMN_CODE,
+        "vnp_TxnRef": transaction_ref,
+        "vnp_TransactionDate": transaction_date.strftime("%Y%m%d%H%M%S"),
+        "vnp_CreateDate": now.strftime("%Y%m%d%H%M%S"),
+        "vnp_IpAddr": _extract_client_ipv4(request),
+        "vnp_OrderInfo": f"Truy van giao dich {transaction_ref}",
+    }
+    request_fields = ("vnp_RequestId", "vnp_Version", "vnp_Command", "vnp_TmnCode",
+                      "vnp_TxnRef", "vnp_TransactionDate", "vnp_CreateDate",
+                      "vnp_IpAddr", "vnp_OrderInfo")
+    payload["vnp_SecureHash"] = hmac.new(
+        settings.VNPAY_HASH_SECRET.encode(),
+        "|".join(payload[key] for key in request_fields).encode(), hashlib.sha512,
+    ).hexdigest()
+    try:
+        response = httpx.post(settings.VNPAY_QUERY_URL, json=payload, timeout=5.0)
+        response.raise_for_status()
+        result = response.json()
+        response_fields = ("vnp_ResponseId", "vnp_Command", "vnp_ResponseCode", "vnp_Message",
+                           "vnp_TmnCode", "vnp_TxnRef", "vnp_Amount", "vnp_BankCode",
+                           "vnp_PayDate", "vnp_TransactionNo", "vnp_TransactionType",
+                           "vnp_TransactionStatus", "vnp_OrderInfo", "vnp_PromotionCode",
+                           "vnp_PromotionAmount")
+        signature = hmac.new(
+            settings.VNPAY_HASH_SECRET.encode(),
+            "|".join(str(result[key]) if result.get(key) is not None else "" for key in response_fields).encode(),
+            hashlib.sha512,
+        ).hexdigest()
+        if not hmac.compare_digest(str(result.get("vnp_SecureHash", "")).lower(), signature.lower()):
+            raise ValueError("Invalid VNPay query signature")
+        if result.get("vnp_TmnCode") != settings.VNPAY_TMN_CODE or result.get("vnp_TxnRef") != transaction_ref:
+            raise ValueError("VNPay query does not match the attempt")
+    except (httpx.HTTPError, ValueError, TypeError, AttributeError) as exc:
+        raise HTTPException(status_code=503, detail="Chưa thể kiểm tra giao dịch VNPay. Không thanh toán lại; vui lòng thử kiểm tra sau.") from exc
+    result["_expired"] = now >= transaction_date + timedelta(minutes=15)
+    return result
+
+
+def _reconcile_vnpay_attempt(request: Request, db: Session, invoice: Invoice):
+    result = _query_vnpay_attempt(request, invoice.vnpay_transaction_ref)
+    # Older links could cross a second boundary between reference and create date.
+    if result.get("vnp_ResponseCode") == "91" and result["_expired"]:
+        result = _query_vnpay_attempt(request, invoice.vnpay_transaction_ref, 1)
+    code = str(result.get("vnp_ResponseCode", ""))
+    transaction_status = str(result.get("vnp_TransactionStatus", ""))
+    if code == "00" and transaction_status == "00":
+        params = {
+            "vnp_TmnCode": settings.VNPAY_TMN_CODE,
+            "vnp_TxnRef": invoice.vnpay_transaction_ref,
+            "vnp_Amount": str(result.get("vnp_Amount", "")),
+            "vnp_ResponseCode": "00",
+            "vnp_TransactionStatus": "00",
+            "vnp_BankCode": str(result.get("vnp_BankCode") or ""),
+            "vnp_TransactionNo": str(result.get("vnp_TransactionNo") or ""),
+        }
+        params["vnp_SecureHash"] = _vnpay_signature(params)
+        scope = dict(request.scope, method="GET", query_string=urlencode(params).encode())
+        redirect = vnpay_return(Request(scope), db)
+        redirect_params = parse_qs(urlsplit(redirect.headers["location"]).query)
+        outcome = redirect_params.get("vnpay_status", ["failed"])[0]
+        if outcome not in ("success", "activation_pending"):
+            raise HTTPException(status_code=503, detail="Chưa thể ghi nhận giao dịch VNPay. Không thanh toán lại; vui lòng liên hệ phòng tập.")
+        return {"invoice_id": invoice.id, "payment_recorded": True,
+                "membership_activated": outcome == "success"}
+    if code == "00" and transaction_status == "02":
+        return None
+    raise HTTPException(status_code=409, detail="Giao dịch VNPay chưa xác minh được. Không thanh toán lại; vui lòng thử kiểm tra sau hoặc liên hệ phòng tập.")
+
+
 @app.on_event("startup")
 def startup_populate_data():
     db = SessionLocal()
@@ -256,11 +346,16 @@ def update_invoice(db: db_dependency, id: int, invoice_request: Invoice_Request)
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="amount_paid cannot exceed invoice amount",
             )
-        invoice.member_id = invoice_request.member_id
-        invoice.amount = invoice_request.amount
-        invoice.amount_paid = invoice_request.amount_paid
-        invoice.status = invoice_request.status
-        db.add(invoice)
+        updated = db.query(Invoice).filter(
+            Invoice.id == id, Invoice.status == invoice.status,
+            Invoice.amount_paid == invoice.amount_paid, Invoice.amount == invoice.amount,
+        ).update({Invoice.member_id: invoice_request.member_id,
+                  Invoice.amount: invoice_request.amount,
+                  Invoice.amount_paid: invoice_request.amount_paid,
+                  Invoice.status: invoice_request.status}, synchronize_session=False)
+        if not updated:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Hóa đơn đã thay đổi. Vui lòng tải lại và thử lại.")
         _commit_with_rollback(db)
         db.refresh(invoice)
         return invoice
@@ -304,6 +399,14 @@ def register_vnpay_payment(request: Request, db: db_dependency, registration: Vn
     except (KeyError, InvalidOperation, ValueError):
         raise HTTPException(status_code=400, detail="Invalid membership plan price")
     with billing_lock:
+        existing = db.query(Invoice).filter(
+            Invoice.member_id == registration.member_id,
+            Invoice.plan_id.isnot(None),
+            ((Invoice.status == "pending") |
+             ((Invoice.status == "paid") & Invoice.membership_activated.is_(False))),
+        ).first()
+        if existing is not None:
+            raise HTTPException(status_code=409, detail="Bạn có giao dịch gói tập chưa hoàn tất. Vào Lịch sử giao dịch để kiểm tra hoặc thử kích hoạt lại; không thanh toán lại.")
         invoice = Invoice(member_id=registration.member_id, plan_id=registration.plan_id,
                           amount=float(amount), amount_paid=0, status="pending")
         db.add(invoice)
@@ -333,14 +436,19 @@ def create_vnpay_payment(
             raise HTTPException(status_code=403, detail="Member does not belong to current user")
         with billing_lock:
             db.refresh(invoice)
-            if invoice.status != "pending" or not invoice.vnpay_attempt_failed:
-                raise HTTPException(status_code=400, detail="Registration payment attempt is still active")
+            if invoice.status != "pending":
+                raise HTTPException(status_code=400, detail="Hóa đơn không còn chờ thanh toán.")
             if payment_request.amount is not None and Decimal(str(payment_request.amount)) != Decimal(str(invoice.amount)):
                 raise HTTPException(status_code=400, detail="Registration requires the full plan price")
+            attempt_failed = invoice.vnpay_attempt_failed
+            if not attempt_failed:
+                reconciled = _reconcile_vnpay_attempt(request, db, invoice)
+                if reconciled is not None:
+                    return reconciled
             result = _build_vnpay_payment(request, invoice, invoice.amount)
             claimed = db.query(Invoice).filter(
                 Invoice.id == invoice.id, Invoice.status == "pending",
-                Invoice.vnpay_attempt_failed.is_(True),
+                Invoice.vnpay_attempt_failed.is_(attempt_failed),
                 Invoice.vnpay_transaction_ref == invoice.vnpay_transaction_ref,
             ).update({Invoice.vnpay_transaction_ref: result["transaction_ref"],
                       Invoice.vnpay_attempt_failed: False}, synchronize_session=False)
@@ -374,10 +482,11 @@ def create_vnpay_payment(
 
 
 def _build_vnpay_payment(request: Request, invoice: Invoice, pay_amount: float):
-    # Include the invoice id and a random suffix to distinguish payment attempts.
-    transaction_ref = f"GYM{invoice.id}T{int(time.time())}{uuid.uuid4().hex[:12].upper()}"
+    # Use the same instant for the reference and VNPay's transaction date.
+    created_at = datetime.now(timezone.utc)
+    transaction_ref = f"GYM{invoice.id}T{int(created_at.timestamp())}{uuid.uuid4().hex[:12].upper()}"
     client_ip = _extract_client_ipv4(request)
-    now = datetime.now(timezone.utc) + timedelta(hours=7)
+    now = created_at + timedelta(hours=7)
     params = {
         "vnp_Version": "2.1.0",
         "vnp_Command": "pay",
@@ -442,8 +551,21 @@ def vnpay_return(request: Request, db: db_dependency):
         # an unsigned or unrelated response must never release its reference.
         with billing_lock:
             invoice = db.query(Invoice).filter(Invoice.id == invoice_id).first()
+            recorded = db.query(Payment).filter(
+                Payment.invoice_id == invoice_id, Payment.transaction_ref == transaction_ref,
+                Payment.payment_method == "vnpay", Payment.amount == paid_amount,
+            ).first()
+            if (invoice is not None and invoice.status != "cancelled" and recorded is not None
+                    and raw_params.get("vnp_TmnCode") == settings.VNPAY_TMN_CODE):
+                outcome = ("activation_pending" if invoice.plan_id is not None
+                           and not invoice.membership_activated else "success")
+                return RedirectResponse(
+                    url=_frontend_redirect_url(tab="payments", vnpay_status=outcome, invoice_id=invoice_id),
+                    status_code=status.HTTP_302_FOUND,
+                )
             if (invoice is not None and invoice.plan_id is not None and invoice.status == "pending"
                     and invoice.vnpay_transaction_ref == transaction_ref
+                    and transaction_status == "02"
                     and raw_params.get("vnp_TmnCode") == settings.VNPAY_TMN_CODE
                     and Decimal(paid_units) == Decimal(str(invoice.amount)) * 100):
                 db.query(Invoice).filter(
@@ -520,8 +642,21 @@ def vnpay_return(request: Request, db: db_dependency):
                 status_code=status.HTTP_302_FOUND,
             )
 
-        # Idempotency check first so browser refresh on return URL does not error out
+        if invoice.status == "cancelled":
+            return RedirectResponse(
+                url=_frontend_redirect_url(tab="payments", vnpay_status="failed",
+                                           code="invoice_cancelled", invoice_id=invoice.id),
+                status_code=status.HTTP_302_FOUND,
+            )
         existing_payment = db.query(Payment).filter(Payment.transaction_ref == transaction_ref).first()
+        if existing_payment is not None and (
+            existing_payment.invoice_id != invoice.id or existing_payment.amount != paid_amount
+        ):
+            return RedirectResponse(
+                url=_frontend_redirect_url(tab="payments", vnpay_status="failed",
+                                           code="invalid_txn", invoice_id=invoice.id),
+                status_code=status.HTTP_302_FOUND,
+            )
         if existing_payment is None:
             remaining_amount = round(float(invoice.amount or 0) - float(invoice.amount_paid or 0), 2)
             if paid_amount <= 0 or round(paid_amount, 2) > remaining_amount:
@@ -532,6 +667,21 @@ def vnpay_return(request: Request, db: db_dependency):
                         code="invalid_amount",
                         invoice_id=invoice.id,
                     ),
+                    status_code=status.HTTP_302_FOUND,
+                )
+            claimed = db.query(Invoice).filter(
+                Invoice.id == invoice.id,
+                Invoice.status != "cancelled",
+                Invoice.amount_paid == invoice.amount_paid,
+                Invoice.amount == invoice.amount,
+            ).update({Invoice.amount_paid: Invoice.amount_paid + paid_amount,
+                      Invoice.status: "paid" if paid_amount == remaining_amount else "partially_paid"},
+                     synchronize_session=False)
+            if not claimed:
+                db.rollback()
+                return RedirectResponse(
+                    url=_frontend_redirect_url(tab="payments", vnpay_status="failed",
+                                               code="invoice_changed", invoice_id=invoice_id),
                     status_code=status.HTTP_302_FOUND,
                 )
 
@@ -615,6 +765,10 @@ def create_payment(db: db_dependency, payment_request: Payment_Request):
                 detail="Cannot record payment for a cancelled invoice",
             )
 
+        if Decimal(str(invoice.amount_paid or 0)) + Decimal(str(payment_request.amount)) > Decimal(str(invoice.amount)):
+            raise HTTPException(status_code=400, detail="Số tiền thanh toán không được vượt quá số tiền còn thiếu của hóa đơn")
+        _claim_invoice_balance(db, invoice, payment_request.amount)
+
         payment_model = Payment(**payment_request.dict())
         db.add(payment_model)
         db.flush()
@@ -643,6 +797,16 @@ def update_payment(db: db_dependency, id: int, payment_request: Payment_Request)
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Cannot assign payment to a cancelled invoice",
             )
+
+        previous_amount = payment.amount if payment.invoice_id == target_invoice.id else 0
+        if (Decimal(str(target_invoice.amount_paid or 0)) - Decimal(str(previous_amount))
+                + Decimal(str(payment_request.amount)) > Decimal(str(target_invoice.amount))):
+            raise HTTPException(status_code=400, detail="Số tiền thanh toán không được vượt quá số tiền còn thiếu của hóa đơn")
+        adjustments = [(target_invoice, payment_request.amount - previous_amount)]
+        if old_invoice is not None and old_invoice.id != target_invoice.id:
+            adjustments.append((old_invoice, -payment.amount))
+        for affected_invoice, delta in sorted(adjustments, key=lambda item: item[0].id):
+            _claim_invoice_balance(db, affected_invoice, delta)
 
         old_invoice_id = payment.invoice_id
         payment.invoice_id = payment_request.invoice_id

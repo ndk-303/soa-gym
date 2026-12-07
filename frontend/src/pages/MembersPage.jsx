@@ -48,7 +48,7 @@ export default function MembersPage() {
       setUsers(usersRes.data)
       setPlans(plansRes.data)
     } catch (err) {
-      setError(err.message || 'Lỗi khi tải danh sách hội viên')
+      setError(err.message || 'Không thể tải danh sách hội viên. Vui lòng thử lại.')
     } finally {
       setLoading(false)
     }
@@ -162,7 +162,7 @@ export default function MembersPage() {
       handleCloseModal()
       fetchData()
     } catch (err) {
-      setFormError(err.response?.data?.detail || err.message || 'Lỗi xử lý')
+      setFormError(err.message || 'Không thể lưu dữ liệu. Vui lòng thử lại.')
     } finally {
       setSubmitting(false)
     }
@@ -182,8 +182,7 @@ export default function MembersPage() {
       fetchData()
     } catch (err) {
       setDeleteConfirm({ isOpen: false, id: null, loading: false })
-      const errorMsg = 'Lỗi xóa: ' + (err.response?.data?.detail || err.message)
-      setError(errorMsg)
+      const errorMsg = err.message || 'Không thể xóa. Vui lòng thử lại.'
       toast.error(errorMsg)
     }
   }
@@ -194,6 +193,7 @@ export default function MembersPage() {
   const statusOptions = [
     { value: 'all', label: 'Tất cả trạng thái' },
     { value: 'active', label: 'Đang hoạt động' },
+    { value: 'inactive', label: 'Tạm ngưng' },
     { value: 'pending', label: 'Chờ kích hoạt' },
     { value: 'expired', label: 'Hết hạn' },
     { value: 'cancelled', label: 'Đã hủy' },
@@ -256,6 +256,7 @@ export default function MembersPage() {
           { key: 'actions', label: 'Hành động', width: '14%', align: 'center' },
         ]}
         loading={loading}
+        error={error}
         loadingMessage="Đang tải dữ liệu Hội viên..."
         isEmpty={members.length === 0 || filteredMembers.length === 0}
         emptyMessage={members.length === 0 ? 'Chưa có dữ liệu hội viên nào' : 'Không tìm thấy hội viên nào phù hợp với bộ lọc'}
@@ -416,7 +417,7 @@ export default function MembersPage() {
       <ConfirmDialog
         isOpen={deleteConfirm.isOpen}
         title="Xóa hồ sơ hội viên"
-        message={`Hội viên #${deleteConfirm.id} và toàn bộ thông tin đăng ký gói tập, lịch sử check-in sẽ bị xóa vĩnh viễn khỏi hệ thống. Hành động này không thể hoàn tác.`}
+        message={`Bạn có chắc muốn xóa hội viên #${deleteConfirm.id}? Dữ liệu liên quan có thể ngăn thao tác này.`}
         confirmText="Xóa hội viên"
         cancelText="Giữ lại"
         variant="danger"

@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import MagicMock, patch
 import pytest
+import httpx
 from fastapi.testclient import TestClient
 
 from database import SessionLocal
@@ -152,3 +153,54 @@ def test_attendance_membership_service_validation(client):
             assert res_missing.status_code == 404
     finally:
         _cleanup_member_attendance([test_member_id])
+
+
+@pytest.mark.parametrize("failure,expected_status", [
+    (httpx.ConnectError("offline"), 503),
+    (httpx.ReadTimeout("timed out"), 503),
+    (_mock_member_response(500), 502),
+])
+def test_checkin_rejects_membership_service_failure(client, failure, expected_status):
+    member_id = 8884
+    _cleanup_member_attendance([member_id])
+    payload = {
+        "member_id": member_id,
+        "status": "checked_in",
+        "check_in_time": "2026-11-17 12:00:00",
+        "check_out_time": None,
+        "notes": "",
+    }
+    try:
+        if isinstance(failure, Exception):
+            mock = patch("httpx.get", side_effect=failure)
+        else:
+            mock = patch("httpx.get", return_value=failure)
+        with mock:
+            response = client.post("/attendance", json=payload)
+        assert response.status_code == expected_status
+        assert not any(record["member_id"] == member_id for record in client.get("/attendance").json())
+    finally:
+        _cleanup_member_attendance([member_id])
+
+
+def test_reopening_attendance_requires_membership_verification(client):
+    member_id = 8885
+    _cleanup_member_attendance([member_id])
+    payload = {
+        "member_id": member_id,
+        "status": "checked_out",
+        "check_in_time": "2026-11-17 12:00:00",
+        "check_out_time": "2026-11-17 13:00:00",
+        "notes": "",
+    }
+    try:
+        created = client.post("/attendance", json=payload)
+        assert created.status_code == 201
+        record_id = created.json()["id"]
+        payload.update(status="checked_in", check_out_time=None)
+        with patch("httpx.get", side_effect=httpx.ConnectError("offline")):
+            response = client.put(f"/attendance/{record_id}", json=payload)
+        assert response.status_code == 503
+        assert client.get(f"/attendance/{record_id}").json()["status"] == "checked_out"
+    finally:
+        _cleanup_member_attendance([member_id])

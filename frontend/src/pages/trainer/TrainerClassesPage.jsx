@@ -12,6 +12,7 @@ export default function TrainerClassesPage() {
   const [bookings, setBookings] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const [failedResources, setFailedResources] = useState([])
 
   const [searchTerm, setSearchTerm] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('all')
@@ -26,11 +27,19 @@ export default function TrainerClassesPage() {
         bookingsApi.getDetailed(),
       ])
 
-      if (classesRes.status === 'fulfilled') setClasses(classesRes.value.data || [])
-      if (slotsRes.status === 'fulfilled') setSlots(slotsRes.value.data || [])
-      if (bookingsRes.status === 'fulfilled') setBookings(bookingsRes.value.data || [])
+      const results = [classesRes, slotsRes, bookingsRes]
+      const names = ['lớp học', 'ca tập', 'đặt chỗ']
+      const failed = results.flatMap((result, index) =>
+        result.status === 'rejected' || !Array.isArray(result.value?.data) ? [names[index]] : [],
+      )
+      setFailedResources(failed)
+      if (failed.length) setError(`Không thể tải dữ liệu: ${failed.join(', ')}. Vui lòng làm mới để thử lại.`)
+      if (classesRes.status === 'fulfilled' && Array.isArray(classesRes.value.data)) setClasses(classesRes.value.data)
+      if (slotsRes.status === 'fulfilled' && Array.isArray(slotsRes.value.data)) setSlots(slotsRes.value.data)
+      if (bookingsRes.status === 'fulfilled' && Array.isArray(bookingsRes.value.data)) setBookings(bookingsRes.value.data)
     } catch {
-      setError('Lỗi khi tải danh sách lớp học phụ trách')
+      setFailedResources(['lớp học', 'ca tập', 'đặt chỗ'])
+      setError('Không thể tải danh sách lớp học phụ trách. Vui lòng làm mới để thử lại.')
     } finally {
       setLoading(false)
     }
@@ -74,6 +83,15 @@ export default function TrainerClassesPage() {
     setCategoryFilter('all')
   }
 
+  if (error && failedResources.includes('lớp học')) {
+    return (
+      <div>
+        <ManagementHeader title="Lớp học phụ trách" onRefresh={loadData} loading={loading} />
+        <div className="management-error" role="alert">{error}</div>
+      </div>
+    )
+  }
+
   return (
     <div>
       <ManagementHeader
@@ -92,13 +110,13 @@ export default function TrainerClassesPage() {
 
       <ManagementFilterBar
         searchPlaceholder="Tìm theo tên lớp, mô tả..."
-        searchValue={searchTerm}
+        searchTerm={searchTerm}
         onSearchChange={setSearchTerm}
         filterValue={categoryFilter}
         onFilterChange={setCategoryFilter}
         filterOptions={categoryOptions}
         onReset={handleResetFilter}
-        matchCount={filteredClasses.length}
+        filteredCount={filteredClasses.length}
         totalCount={myClasses.length}
       />
 
@@ -158,7 +176,7 @@ export default function TrainerClassesPage() {
                         <span className="trainer-stat-label">Số ca tập đã mở</span>
                         <span className="trainer-stat-val">
                           <i className="bi bi-clock me-1 text-muted"></i>
-                          {classSlots.length} ca
+                          {failedResources.includes('ca tập') ? 'Không có dữ liệu' : `${classSlots.length} ca`}
                         </span>
                       </div>
 
@@ -166,7 +184,7 @@ export default function TrainerClassesPage() {
                         <span className="trainer-stat-label">Lượt học viên</span>
                         <span className="trainer-stat-val">
                           <i className="bi bi-people-fill me-1 text-muted"></i>
-                          {classBookings.length} lượt
+                          {failedResources.some((name) => ['ca tập', 'đặt chỗ'].includes(name)) ? 'Không có dữ liệu' : `${classBookings.length} lượt`}
                         </span>
                       </div>
                     </div>

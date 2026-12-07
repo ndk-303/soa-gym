@@ -55,7 +55,7 @@ def test_invoice_crud(client):
 
 def test_payment_crud(client):
     new_payment = {
-        "invoice_id": 1,
+        "invoice_id": 2,
         "amount": 250000.0,
         "payment_method": "credit_card",
         "notes": "Thanh toan qua POS"
@@ -72,7 +72,7 @@ def test_payment_crud(client):
 
     # Update
     update_res = client.put(f"/payments/{payment_id}", json={
-        "invoice_id": 1,
+        "invoice_id": 2,
         "amount": 250000.0,
         "payment_method": "cash",
         "notes": "Doi sang tien mat"
@@ -320,7 +320,7 @@ def _registration_callback(client, ref, **overrides):
     return client.get("/payments/vnpay/return", params=params, follow_redirects=False)
 
 
-def test_vnpay_registration_success_and_rejected_callbacks(client, registration_services):
+def test_vnpay_registration_success_and_rejected_callbacks(client, registration_services, monkeypatch):
     from urllib.parse import parse_qs, urlparse
     state = registration_services
     headers = {"x-user-id": "42", "x-user-role": "member"}
@@ -340,8 +340,11 @@ def test_vnpay_registration_success_and_rejected_callbacks(client, registration_
     assert client.delete(f"/invoices/{invoice_id}").status_code == 400
     assert client.post("/payments", json={"invoice_id": invoice_id, "amount": 750000,
                                          "payment_method": "cash"}).status_code == 400
+    monkeypatch.setattr("main._query_vnpay_attempt", lambda request, ref: {
+        "vnp_ResponseCode": "00", "vnp_TransactionStatus": "01", "_expired": False,
+    })
     assert client.post("/payments/vnpay/create", headers=headers,
-                       json={"invoice_id": invoice_id}).status_code == 400
+                       json={"invoice_id": invoice_id}).status_code == 409
 
     bad_signature = client.get("/payments/vnpay/return", params={
         "vnp_TxnRef": ref, "vnp_SecureHash": "invalid",
@@ -405,6 +408,9 @@ def test_vnpay_registration_retries_activation(client, registration_services):
     assert "activation_pending" in _registration_callback(client, ref).headers["location"]
     invoice = client.get(f"/invoices/{invoice_id}").json()
     assert invoice["status"] == "paid" and invoice["membership_activated"] is False
+    assert "activation_pending" in _registration_callback(
+        client, ref, vnp_ResponseCode="24", vnp_TransactionStatus="02",
+    ).headers["location"]
     assert state["updates"] == []
     assert client.post(retry_url, headers=headers).status_code == 503
     state["fail_update"] = False
@@ -430,3 +436,153 @@ def test_vnpay_registration_validates_identity_member_and_plan(client, registrat
     state["plan"]["is_active"] = False
     assert client.post("/payments/vnpay/register", headers=headers, json=body).status_code == 400
     assert state["updates"] == []
+
+
+def test_manual_payments_cannot_exceed_balance_on_create_update_or_move(client):
+    invoices = []
+    payments = []
+    try:
+        for amount in (100, 50):
+            response = client.post("/invoices", json={
+                "member_id": 88, "amount": amount, "amount_paid": 0, "status": "pending",
+            })
+            invoices.append(response.json()["id"])
+        def body(invoice_id, amount):
+            return {"invoice_id": invoice_id, "amount": amount, "payment_method": "cash"}
+        first = client.post("/payments", json=body(invoices[0], 70))
+        payments.append(first.json()["id"])
+        second = client.post("/payments", json=body(invoices[1], 30))
+        payments.append(second.json()["id"])
+        assert client.post("/payments", json=body(invoices[0], 31)).status_code == 400
+        assert client.put(f"/payments/{payments[0]}", json=body(invoices[0], 101)).status_code == 400
+        assert client.put(f"/payments/{payments[0]}", json=body(invoices[1], 21)).status_code == 400
+        assert client.put(f"/payments/{payments[0]}", json=body(invoices[0], 100)).status_code == 200
+        assert client.get(f"/invoices/{invoices[0]}").json()["amount_paid"] == 100
+        assert client.get(f"/invoices/{invoices[1]}").json()["amount_paid"] == 30
+    finally:
+        for payment in payments:
+            client.delete(f"/payments/{payment}")
+        for invoice in invoices:
+            client.delete(f"/invoices/{invoice}")
+
+
+def test_vnpay_callback_does_not_pay_cancelled_invoice(client, registration_services):
+    invoice = client.post("/invoices", json={
+        "member_id": 88, "amount": 750000, "amount_paid": 0, "status": "pending",
+    }).json()
+    invoice_id = invoice["id"]
+    try:
+        attempt = client.post("/payments/vnpay/create", json={"invoice_id": invoice_id}).json()
+        assert client.put(f"/invoices/{invoice_id}", json={
+            "member_id": 88, "amount": 750000, "amount_paid": 0, "status": "cancelled",
+        }).status_code == 200
+        callback = _registration_callback(client, attempt["transaction_ref"])
+        assert "code=invoice_cancelled" in callback.headers["location"]
+        current = client.get(f"/invoices/{invoice_id}").json()
+        assert current["status"] == "cancelled" and current["amount_paid"] == 0
+        assert not any(p.get("transaction_ref") == attempt["transaction_ref"]
+                       for p in client.get("/payments").json())
+    finally:
+        client.delete(f"/invoices/{invoice_id}")
+
+
+def test_registration_recovers_unreturned_success_and_prevents_repayment(client, registration_services, monkeypatch):
+    state = registration_services
+    headers = {"x-user-id": "42", "x-user-role": "member"}
+    registration = client.post("/payments/vnpay/register", headers=headers,
+                               json={"member_id": 99, "plan_id": 2}).json()
+    invoice_id, ref = registration["invoice_id"], registration["transaction_ref"]
+    state["invoice_ids"].append(invoice_id)
+    monkeypatch.setattr("main._query_vnpay_attempt", lambda request, transaction_ref: {
+        "vnp_ResponseCode": "00", "vnp_TransactionStatus": "00",
+        "vnp_Amount": "75000000", "_expired": False,
+    })
+    state["fail_update"] = True
+    response = client.post("/payments/vnpay/create", headers=headers, json={"invoice_id": invoice_id})
+    assert response.json() == {"invoice_id": invoice_id, "payment_recorded": True,
+                               "membership_activated": False}
+    assert client.post("/payments/vnpay/register", headers=headers,
+                       json={"member_id": 99, "plan_id": 2}).status_code == 409
+    assert client.get(f"/invoices/{invoice_id}").json()["status"] == "paid"
+    assert len([p for p in client.get("/payments").json() if p.get("transaction_ref") == ref]) == 1
+    state["fail_update"] = False
+    assert client.post(f"/payments/vnpay/activate/{invoice_id}", headers=headers).status_code == 200
+
+
+def test_registration_retry_requires_definitive_failure(client, registration_services, monkeypatch):
+    state = registration_services
+    headers = {"x-user-id": "42", "x-user-role": "member"}
+    registration = client.post("/payments/vnpay/register", headers=headers,
+                               json={"member_id": 99, "plan_id": 2}).json()
+    invoice_id, ref = registration["invoice_id"], registration["transaction_ref"]
+    state["invoice_ids"].append(invoice_id)
+    result = {"vnp_ResponseCode": "91", "vnp_TransactionStatus": "", "_expired": False}
+    monkeypatch.setattr("main._query_vnpay_attempt", lambda request, transaction_ref, second_offset=0: result)
+    assert client.post("/payments/vnpay/create", headers=headers, json={"invoice_id": invoice_id}).status_code == 409
+    result["_expired"] = True
+    assert client.post("/payments/vnpay/create", headers=headers, json={"invoice_id": invoice_id}).status_code == 409
+    assert client.get(f"/invoices/{invoice_id}").json()["vnpay_transaction_ref"] == ref
+    result.update(vnp_ResponseCode="00", vnp_TransactionStatus="02")
+    retry = client.post("/payments/vnpay/create", headers=headers, json={"invoice_id": invoice_id})
+    assert retry.status_code == 200
+    assert retry.json()["transaction_ref"] != ref
+    assert client.get(f"/invoices/{invoice_id}").json()["vnpay_transaction_ref"] == retry.json()["transaction_ref"]
+
+
+def test_query_vnpay_rejects_unverified_or_unavailable_responses(client, registration_services, monkeypatch):
+    import httpx
+    import main
+
+    state = registration_services
+    headers = {"x-user-id": "42", "x-user-role": "member"}
+    registration = client.post("/payments/vnpay/register", headers=headers,
+                               json={"member_id": 99, "plan_id": 2}).json()
+    invoice_id = registration["invoice_id"]
+    state["invoice_ids"].append(invoice_id)
+    def invalid_response(url, **kwargs):
+        return httpx.Response(200, json={"vnp_SecureHash": "invalid"}, request=httpx.Request("POST", url))
+    monkeypatch.setattr(main.httpx, "post", invalid_response)
+    assert client.post("/payments/vnpay/create", headers=headers, json={"invoice_id": invoice_id}).status_code == 503
+    def unavailable(url, **kwargs):
+        raise httpx.ConnectError("unavailable")
+    monkeypatch.setattr(main.httpx, "post", unavailable)
+    assert client.post("/payments/vnpay/create", headers=headers, json={"invoice_id": invoice_id}).status_code == 503
+    assert client.get(f"/invoices/{invoice_id}").json()["vnpay_transaction_ref"] == registration["transaction_ref"]
+
+
+def test_vnpay_query_signed_success_reconciles_without_callback(client, registration_services, monkeypatch):
+    import hashlib
+    import hmac
+    import httpx
+    import main
+
+    state = registration_services
+    headers = {"x-user-id": "42", "x-user-role": "member"}
+    registration = client.post("/payments/vnpay/register", headers=headers,
+                               json={"member_id": 99, "plan_id": 2}).json()
+    invoice_id, ref = registration["invoice_id"], registration["transaction_ref"]
+    state["invoice_ids"].append(invoice_id)
+    response_fields = ("vnp_ResponseId", "vnp_Command", "vnp_ResponseCode", "vnp_Message",
+                       "vnp_TmnCode", "vnp_TxnRef", "vnp_Amount", "vnp_BankCode",
+                       "vnp_PayDate", "vnp_TransactionNo", "vnp_TransactionType",
+                       "vnp_TransactionStatus", "vnp_OrderInfo", "vnp_PromotionCode",
+                       "vnp_PromotionAmount")
+    def query(url, json, **kwargs):
+        assert json["vnp_Command"] == "querydr" and json["vnp_TxnRef"] == ref
+        assert len(json["vnp_TransactionDate"]) == 14 and json["vnp_SecureHash"]
+        result = {
+            "vnp_ResponseId": "1", "vnp_Command": "querydr", "vnp_ResponseCode": "00",
+            "vnp_Message": "success", "vnp_TmnCode": "TEST", "vnp_TxnRef": ref,
+            "vnp_Amount": "75000000", "vnp_BankCode": "NCB", "vnp_PayDate": "20261207120000",
+            "vnp_TransactionNo": "123", "vnp_TransactionType": "01", "vnp_TransactionStatus": "00",
+            "vnp_OrderInfo": "payment", "vnp_PromotionCode": "", "vnp_PromotionAmount": "",
+        }
+        signed = "|".join(str(result.get(key) or "") for key in response_fields)
+        result["vnp_SecureHash"] = hmac.new(b"secret", signed.encode(), hashlib.sha512).hexdigest()
+        return httpx.Response(200, json=result, request=httpx.Request("POST", url))
+    monkeypatch.setattr(main.httpx, "post", query)
+    response = client.post("/payments/vnpay/create", headers=headers, json={"invoice_id": invoice_id})
+    assert response.json() == {"invoice_id": invoice_id, "payment_recorded": True,
+                               "membership_activated": True}
+    assert client.get(f"/invoices/{invoice_id}").json()["membership_activated"] is True
+    assert len([p for p in client.get("/payments").json() if p.get("transaction_ref") == ref]) == 1

@@ -9,6 +9,7 @@ export default function StatusBadge({ status }) {
     paid: 'Đã thanh toán',
     pending: 'Chờ xử lý',
     waitlist: 'Hàng chờ',
+    waitlisted: 'Hàng chờ',
     cancelled: 'Đã hủy',
     unpaid: 'Chưa thanh toán',
     partially_paid: 'Thanh toán một phần',
@@ -22,7 +23,7 @@ export default function StatusBadge({ status }) {
   if (str === 'active' || str === 'true' || str === 'confirmed' || str === 'paid' || str === 'checked_in') {
     return <span className="semantic-badge is-success">{label}</span>
   }
-  if (str === 'pending' || str === 'waitlist') {
+  if (str === 'pending' || str === 'waitlist' || str === 'waitlisted') {
     return <span className="semantic-badge is-warning">{label}</span>
   }
   if (str === 'inactive' || str === 'false' || str === 'cancelled' || str === 'unpaid') {

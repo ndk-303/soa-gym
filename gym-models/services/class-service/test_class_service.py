@@ -144,3 +144,25 @@ def test_slot_increment_decrement_and_concurrency_limit(client):
         assert client.patch(f"/class-slots/{slot_id}/decrement-bookings").json()["current_bookings"] == 0
     finally:
         client.delete(f"/class-slots/{slot_id}")
+
+
+def test_database_errors_are_safe_and_rolled_back():
+    from unittest.mock import Mock
+    from fastapi import HTTPException
+    from sqlalchemy.exc import SQLAlchemyError
+    from main import _commit_with_rollback
+
+    db = Mock()
+    db.commit.side_effect = SQLAlchemyError("secret database details")
+    with pytest.raises(HTTPException) as error:
+        _commit_with_rollback(db)
+    db.rollback.assert_called_once()
+    assert error.value.status_code == 500
+    assert error.value.detail == "Không thể xử lý yêu cầu. Vui lòng thử lại sau."
+
+
+def test_validation_error_is_safe_and_vietnamese(client):
+    response = client.get("/gym-classes/not-an-id")
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["msg"] == "Dữ liệu không hợp lệ."
+    assert "input" not in response.json()["detail"][0]

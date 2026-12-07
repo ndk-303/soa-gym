@@ -1,4 +1,4 @@
-import { createContext, useContext, useState } from 'react'
+import { createContext, useContext, useEffect, useState } from 'react'
 import { authApi } from '../services/api'
 
 const AuthContext = createContext(null)
@@ -14,6 +14,17 @@ export function AuthProvider({ children }) {
     }
   })
   const [loading, setLoading] = useState(false)
+  const [sessionExpired, setSessionExpired] = useState(false)
+
+  useEffect(() => {
+    const expireSession = () => {
+      setToken(null)
+      setUser(null)
+      setSessionExpired(true)
+    }
+    window.addEventListener('gym-session-expired', expireSession)
+    return () => window.removeEventListener('gym-session-expired', expireSession)
+  }, [])
 
   const login = async (email, password) => {
     setLoading(true)
@@ -26,6 +37,7 @@ export function AuthProvider({ children }) {
 
       setToken(access_token)
       setUser(userData)
+      setSessionExpired(false)
       return userData
     } finally {
       setLoading(false)
@@ -75,6 +87,7 @@ export function AuthProvider({ children }) {
         token,
         user,
         loading,
+        sessionExpired,
         isAuthenticated,
         isAdmin,
         isTrainer,

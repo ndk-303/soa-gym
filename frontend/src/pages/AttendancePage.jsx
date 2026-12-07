@@ -48,7 +48,7 @@ export default function AttendancePage() {
       setRecords(recordsRes.data)
       setMembers(membersRes.data)
     } catch (err) {
-      setError(err.message || 'Lỗi khi tải nhật ký điểm danh')
+      setError(err.message || 'Không thể tải nhật ký điểm danh. Vui lòng thử lại.')
     } finally {
       setLoading(false)
     }
@@ -125,7 +125,7 @@ export default function AttendancePage() {
       handleCloseModal()
       fetchData()
     } catch (err) {
-      setFormError(err.response?.data?.detail || err.message || 'Lỗi xử lý')
+      setFormError(err.message || 'Không thể lưu dữ liệu. Vui lòng thử lại.')
     } finally {
       setSubmitting(false)
     }
@@ -145,8 +145,7 @@ export default function AttendancePage() {
       fetchData()
     } catch (err) {
       setDeleteConfirm({ isOpen: false, id: null, loading: false })
-      const errorMsg = 'Lỗi xóa: ' + (err.response?.data?.detail || err.message)
-      setError(errorMsg)
+      const errorMsg = err.message || 'Không thể xóa. Vui lòng thử lại.'
       toast.error(errorMsg)
     }
   }
@@ -218,6 +217,7 @@ export default function AttendancePage() {
           ...(isAdmin ? [{ key: 'actions', label: 'Hành động', width: '14%', align: 'center' }] : []),
         ]}
         loading={loading}
+        error={error}
         loadingMessage="Đang tải dữ liệu Điểm danh..."
         isEmpty={records.length === 0 || filteredRecords.length === 0}
         emptyMessage={records.length === 0 ? 'Chưa có dữ liệu điểm danh nào' : 'Không tìm thấy lượt điểm danh nào phù hợp với bộ lọc'}

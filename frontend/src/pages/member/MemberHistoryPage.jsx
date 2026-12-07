@@ -21,15 +21,34 @@ export default function MemberHistoryPage({ currentMember, onMemberRefresh }) {
       const res = inv.plan_id != null
         ? await vnpayApi.createPaymentUrl(inv.id)
         : await vnpayApi.createPaymentUrl(inv.id, remaining)
+      if (res.data?.payment_recorded) {
+        if (res.data.membership_activated) {
+          toast.success('Đã xác nhận thanh toán và kích hoạt gói tập.')
+        } else {
+          toast.error('Đã thanh toán nhưng gói tập chưa được kích hoạt. Hãy thử kích hoạt lại; không thanh toán lại.')
+        }
+        await Promise.all([fetchInvoices(), onMemberRefresh?.()])
+        setPayingInvoiceId(null)
+        return
+      }
+      if (!res.data?.payment_url) throw new Error('Không nhận được liên kết thanh toán.')
       window.location.assign(res.data.payment_url)
     } catch (err) {
-      toast.error(err.response?.data?.detail || err.message || 'Không thể khởi tạo thanh toán VNPay')
+      const detail = err.response?.data?.detail
+      toast.error(typeof detail === 'string' && /[à-ỹ]/i.test(detail)
+        ? detail
+        : 'Chưa thể kiểm tra hoặc khởi tạo thanh toán VNPay. Nếu đã thanh toán, đừng thanh toán lại; vui lòng thử kiểm tra sau.')
       setPayingInvoiceId(null)
     }
   }
 
   const fetchInvoices = useCallback(async () => {
-    if (!currentMember?.id) return
+    if (!currentMember?.id) {
+      setInvoices([])
+      setError(null)
+      setLoading(false)
+      return
+    }
     setLoading(true)
     setError(null)
     try {
@@ -42,7 +61,7 @@ export default function MemberHistoryPage({ currentMember, onMemberRefresh }) {
       // Sort most recent first
       setInvoices(memberInvoices.sort((a, b) => b.id - a.id))
     } catch {
-      setError('Lỗi khi tải lịch sử giao dịch')
+      setError('Không thể tải lịch sử giao dịch. Vui lòng thử lại.')
     } finally {
       setLoading(false)
     }
@@ -54,9 +73,8 @@ export default function MemberHistoryPage({ currentMember, onMemberRefresh }) {
       await vnpayApi.activateMembership(inv.id)
       toast.success('Gói tập đã được kích hoạt thành công.')
       await Promise.all([fetchInvoices(), onMemberRefresh?.()])
-    } catch (err) {
-      const detail = err.response?.data?.detail
-      toast.error((typeof detail === 'string' && detail) || 'Chưa thể kích hoạt gói tập. Vui lòng thử lại sau.')
+    } catch {
+      toast.error('Chưa thể kích hoạt gói tập. Bạn đã thanh toán, vui lòng thử kích hoạt lại sau; không thanh toán lại.')
     } finally {
       setActivatingInvoiceId(null)
     }
@@ -88,8 +106,7 @@ export default function MemberHistoryPage({ currentMember, onMemberRefresh }) {
         </div>
       )}
 
-      {/* Summary Highlights */}
-      <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
+      {!error && !loading && currentMember?.id && <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
         <div className="kpi-card">
           <div className="kpi-card-top">
             <span className="kpi-icon"><i className="bi bi-wallet2"></i></span>
@@ -112,11 +129,11 @@ export default function MemberHistoryPage({ currentMember, onMemberRefresh }) {
             <div className="kpi-card-label">Tổng số giao dịch</div>
           </div>
         </div>
-      </div>
+      </div>}
 
       {loading ? (
         <LoadingSpinner message="Đang tải lịch sử giao dịch..." />
-      ) : invoices.length === 0 ? (
+      ) : error || !currentMember?.id ? null : invoices.length === 0 ? (
         <div className="management-empty">
           <i className="bi bi-receipt-cutoff"></i>
           <p>Bạn chưa có giao dịch hóa đơn nào</p>
@@ -138,8 +155,7 @@ export default function MemberHistoryPage({ currentMember, onMemberRefresh }) {
               <tbody>
                 {invoices.map((inv) => {
                   const remaining = Math.max(0, Number(inv.amount || 0) - Number(inv.amount_paid || 0))
-                  const canPayOnline = inv.status !== 'paid' && inv.status !== 'cancelled' && remaining > 0 &&
-                    (inv.plan_id == null || inv.vnpay_attempt_failed === true)
+                  const canPayOnline = inv.status !== 'paid' && inv.status !== 'cancelled' && remaining > 0
                   const activationPending = inv.plan_id != null && inv.status === 'paid' && inv.membership_activated === false
                   return (
                     <tr key={inv.id}>
@@ -160,7 +176,9 @@ export default function MemberHistoryPage({ currentMember, onMemberRefresh }) {
                       </td>
                       <td>
                         <StatusBadge status={inv.status} />
-                        {activationPending && <div className="secondary-cell">Chờ kích hoạt gói tập</div>}
+                        {activationPending && <div className="secondary-cell">Đã thanh toán, chưa kích hoạt. Thử kích hoạt lại; không thanh toán lại.</div>}
+                        {inv.plan_id != null && inv.status === 'pending' && !inv.vnpay_attempt_failed &&
+                          <div className="secondary-cell">Chờ xác nhận VNPay. Nếu đã thanh toán, hãy kiểm tra trước khi thử lại.</div>}
                       </td>
                       <td style={{ textAlign: 'center' }}>
                         {activationPending ? (
@@ -182,7 +200,7 @@ export default function MemberHistoryPage({ currentMember, onMemberRefresh }) {
                             disabled={payingInvoiceId === inv.id}
                           >
                             <i className="bi bi-credit-card"></i>
-                            {payingInvoiceId === inv.id ? 'Đang chuyển...' : 'VNPay'}
+                            {payingInvoiceId === inv.id ? 'Đang kiểm tra...' : inv.plan_id != null && !inv.vnpay_attempt_failed ? 'Kiểm tra VNPay' : 'VNPay'}
                           </button>
                         ) : (
                           <span className="text-muted small">—</span>

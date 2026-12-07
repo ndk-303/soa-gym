@@ -3,6 +3,9 @@ import os
 import threading
 from typing import Annotated
 from fastapi import FastAPI, HTTPException, Depends
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette import status
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -22,6 +25,32 @@ from database import engine, SessionLocal, get_db
 from config import settings
 
 app = FastAPI(title="Membership Service - Gym SOA", version="1.0.0")
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error_handler(request, exc):
+    detail = exc.detail
+    if isinstance(detail, str):
+        detail = {
+            "Not Found": "Không tìm thấy tài nguyên.",
+            "Method Not Allowed": "Phương thức không được hỗ trợ.",
+        }.get(detail, detail)
+    return JSONResponse(status_code=exc.status_code, content={"detail": detail}, headers=exc.headers)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request, exc):
+    return JSONResponse(status_code=422, content={"detail": [
+        {"loc": list(error["loc"]), "msg": "Dữ liệu không hợp lệ.", "type": error["type"]}
+        for error in exc.errors()
+    ]})
+
+
+@app.exception_handler(Exception)
+async def unexpected_error_handler(request, exc):
+    return JSONResponse(status_code=500, content={
+        "detail": "Không thể xử lý yêu cầu. Vui lòng thử lại sau."
+    })
+
 
 server_errors = Counter("gym_http_server_errors_total", "Number of HTTP 5xx responses.")
 
@@ -52,18 +81,18 @@ db_dependency = Annotated[Session, Depends(get_db)]
 membership_lock = threading.RLock()
 
 
-def _commit_with_rollback(db: Session, conflict_detail: str = "Duplicate resource conflict"):
+def _commit_with_rollback(db: Session, conflict_detail: str = "Tài nguyên đã tồn tại."):
     """Commit DB transaction with IntegrityError -> 409 and SQLAlchemyError -> 500 + rollback."""
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=conflict_detail)
-    except SQLAlchemyError as exc:
+    except SQLAlchemyError:
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Database error: {str(exc)}",
+            detail="Không thể xử lý yêu cầu. Vui lòng thử lại sau.",
         )
 
 
@@ -73,7 +102,7 @@ def _validate_plan_exists(db: Session, plan_id: int | None):
         if plan is None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Membership Plan not found",
+                detail="Không tìm thấy gói hội viên.",
             )
 
 
@@ -114,7 +143,7 @@ async def get_all_plans(db: db_dependency):
 async def get_plan(db: db_dependency, id: int):
     plan = db.query(MembershipPlan).filter(MembershipPlan.id == id).first()
     if plan is None:
-        raise HTTPException(status_code=404, detail="Membership Plan not found")
+        raise HTTPException(status_code=404, detail="Không tìm thấy gói hội viên.")
     return plan
 
 
@@ -125,11 +154,11 @@ def create_plan(db: db_dependency, plan_request: MembershipPlan_Request):
         if existing is not None:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Membership Plan with this name already exists",
+                detail="Tên gói hội viên đã tồn tại.",
             )
         plan_model = MembershipPlan(**plan_request.dict())
         db.add(plan_model)
-        _commit_with_rollback(db, "Membership Plan with this name already exists")
+        _commit_with_rollback(db, "Tên gói hội viên đã tồn tại.")
         db.refresh(plan_model)
         return plan_model
 
@@ -139,7 +168,7 @@ def update_plan(db: db_dependency, id: int, plan_request: MembershipPlan_Request
     with membership_lock:
         plan = db.query(MembershipPlan).filter(MembershipPlan.id == id).first()
         if plan is None:
-            raise HTTPException(status_code=404, detail="Membership Plan not found")
+            raise HTTPException(status_code=404, detail="Không tìm thấy gói hội viên.")
         if plan_request.name != plan.name:
             duplicate = (
                 db.query(MembershipPlan)
@@ -149,14 +178,14 @@ def update_plan(db: db_dependency, id: int, plan_request: MembershipPlan_Request
             if duplicate is not None:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
-                    detail="Membership Plan with this name already exists",
+                    detail="Tên gói hội viên đã tồn tại.",
                 )
         plan.name = plan_request.name
         plan.duration_days = plan_request.duration_days
         plan.price = plan_request.price
         plan.is_active = plan_request.is_active
         db.add(plan)
-        _commit_with_rollback(db, "Membership Plan with this name already exists")
+        _commit_with_rollback(db, "Tên gói hội viên đã tồn tại.")
         db.refresh(plan)
         return plan
 
@@ -166,7 +195,7 @@ def delete_plan(db: db_dependency, id: int):
     with membership_lock:
         plan = db.query(MembershipPlan).filter(MembershipPlan.id == id).first()
         if plan is None:
-            raise HTTPException(status_code=404, detail="Membership Plan not found")
+            raise HTTPException(status_code=404, detail="Không tìm thấy gói hội viên.")
         db.delete(plan)
         _commit_with_rollback(db)
         return {"message": "Membership Plan deleted successfully"}
@@ -183,7 +212,7 @@ async def get_all_members(db: db_dependency):
 async def get_member(db: db_dependency, id: int):
     member = db.query(Member).filter(Member.id == id).first()
     if member is None:
-        raise HTTPException(status_code=404, detail="Member not found")
+        raise HTTPException(status_code=404, detail="Không tìm thấy hội viên.")
     return member
 
 
@@ -198,13 +227,13 @@ def create_member(db: db_dependency, member_request: Member_Request):
         if duplicate is not None:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Member with this user_id or email already exists",
+                detail="Người dùng hoặc email này đã có hội viên.",
             )
         _validate_plan_exists(db, member_request.membership_plan_id)
 
         member_model = Member(**member_request.dict())
         db.add(member_model)
-        _commit_with_rollback(db, "Member with this user_id or email already exists")
+        _commit_with_rollback(db, "Người dùng hoặc email này đã có hội viên.")
         db.refresh(member_model)
         return member_model
 
@@ -214,7 +243,7 @@ def update_member(db: db_dependency, id: int, member_request: Member_Request):
     with membership_lock:
         member = db.query(Member).filter(Member.id == id).first()
         if member is None:
-            raise HTTPException(status_code=404, detail="Member not found")
+            raise HTTPException(status_code=404, detail="Không tìm thấy hội viên.")
         duplicate = (
             db.query(Member)
             .filter(
@@ -226,7 +255,7 @@ def update_member(db: db_dependency, id: int, member_request: Member_Request):
         if duplicate is not None:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Member with this user_id or email already exists",
+                detail="Người dùng hoặc email này đã có hội viên.",
             )
         _validate_plan_exists(db, member_request.membership_plan_id)
 
@@ -236,7 +265,7 @@ def update_member(db: db_dependency, id: int, member_request: Member_Request):
         member.status = member_request.status
         member.membership_plan_id = member_request.membership_plan_id
         db.add(member)
-        _commit_with_rollback(db, "Member with this user_id or email already exists")
+        _commit_with_rollback(db, "Người dùng hoặc email này đã có hội viên.")
         db.refresh(member)
         return member
 
@@ -246,7 +275,7 @@ def delete_member(db: db_dependency, id: int):
     with membership_lock:
         member = db.query(Member).filter(Member.id == id).first()
         if member is None:
-            raise HTTPException(status_code=404, detail="Member not found")
+            raise HTTPException(status_code=404, detail="Không tìm thấy hội viên.")
         db.delete(member)
         _commit_with_rollback(db)
         return {"message": "Member deleted successfully"}

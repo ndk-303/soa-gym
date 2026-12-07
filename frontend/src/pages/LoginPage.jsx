@@ -2,11 +2,11 @@ import { useState } from 'react'
 import { useAuth } from '../context/AuthContext'
 
 export default function LoginPage() {
-  const { login, loading } = useAuth()
+  const { login, loading, sessionExpired } = useAuth()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState(() => sessionExpired ? 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.' : '')
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -19,9 +19,7 @@ export default function LoginPage() {
     try {
       await login(email, password)
     } catch (err) {
-      console.error('Login error:', err)
-      const detail = err.response?.data?.detail || 'Đăng nhập không thành công. Vui lòng kiểm tra lại thông tin.'
-      setError(detail)
+      setError(err.message || 'Đăng nhập không thành công. Vui lòng thử lại.')
     }
   }
 

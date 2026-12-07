@@ -46,7 +46,7 @@ export default function PaymentsPage() {
       setInvoices(invoicesRes.data)
       setMembers(membersRes.data)
     } catch (err) {
-      setError(err.message || 'Lỗi khi tải danh sách thanh toán')
+      setError(err.message || 'Không thể tải danh sách thanh toán. Vui lòng thử lại.')
     } finally {
       setLoading(false)
     }
@@ -131,7 +131,7 @@ export default function PaymentsPage() {
       handleCloseModal()
       fetchData()
     } catch (err) {
-      setFormError(err.response?.data?.detail || err.message || 'Lỗi xử lý')
+      setFormError(err.message || 'Không thể lưu dữ liệu. Vui lòng thử lại.')
     } finally {
       setSubmitting(false)
     }
@@ -151,8 +151,7 @@ export default function PaymentsPage() {
       fetchData()
     } catch (err) {
       setDeleteConfirm({ isOpen: false, id: null, loading: false })
-      const errorMsg = 'Lỗi xóa: ' + (err.response?.data?.detail || err.message)
-      setError(errorMsg)
+      const errorMsg = err.message || 'Không thể xóa. Vui lòng thử lại.'
       toast.error(errorMsg)
     }
   }
@@ -231,6 +230,7 @@ export default function PaymentsPage() {
           { key: 'actions', label: 'Hành động', width: '14%', align: 'center' },
         ]}
         loading={loading}
+        error={error}
         loadingMessage="Đang tải dữ liệu Thanh toán..."
         isEmpty={payments.length === 0 || filteredPayments.length === 0}
         emptyMessage={payments.length === 0 ? 'Chưa có dữ liệu thanh toán nào' : 'Không tìm thấy giao dịch nào phù hợp với bộ lọc'}
@@ -358,7 +358,7 @@ export default function PaymentsPage() {
       <ConfirmDialog
         isOpen={deleteConfirm.isOpen}
         title="Xóa giao dịch thanh toán"
-        message={`Giao dịch #${deleteConfirm.id} sẽ bị xóa khỏi sổ quỹ. Số tiền đã thanh toán trên hóa đơn tương ứng có thể cần được đối soát lại.`}
+        message={`Bạn có chắc muốn xóa giao dịch #${deleteConfirm.id}? Hệ thống sẽ tính lại số tiền đã thanh toán của hóa đơn; giao dịch thuộc hóa đơn đăng ký VNPay không thể xóa tại đây.`}
         confirmText="Xóa giao dịch"
         cancelText="Giữ lại"
         variant="danger"

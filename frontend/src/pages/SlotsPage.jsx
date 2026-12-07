@@ -45,13 +45,13 @@ export default function SlotsPage() {
       const [slotsRes, classesRes, bookingsRes] = await Promise.all([
         slotsApi.getDetailed(),
         classesApi.getAll(),
-        bookingsApi.getAll().catch(() => ({ data: [] })),
+        bookingsApi.getAll(),
       ])
       setSlots(slotsRes.data)
       setClasses(classesRes.data)
       setBookings(bookingsRes.data || [])
     } catch (err) {
-      setError(err.message || 'Lỗi khi tải danh sách ca tập')
+      setError(err.message || 'Không thể tải danh sách ca tập. Vui lòng thử lại.')
     } finally {
       setLoading(false)
     }
@@ -104,8 +104,8 @@ export default function SlotsPage() {
       setSubmitting(false)
       return
     }
-    if (!formData.max_capacity || Number(formData.max_capacity) < 1) {
-      setFormError('Sức chứa tối đa phải từ 1 người trở lên')
+    if (!formData.max_capacity || Number(formData.max_capacity) < 1 || Number(formData.max_capacity) > 100) {
+      setFormError('Sức chứa tối đa phải từ 1 đến 100 người')
       setSubmitting(false)
       return
     }
@@ -133,7 +133,7 @@ export default function SlotsPage() {
       handleCloseModal()
       fetchData()
     } catch (err) {
-      setFormError(err.response?.data?.detail || err.message || 'Lỗi xử lý')
+      setFormError(err.message || 'Không thể lưu dữ liệu. Vui lòng thử lại.')
     } finally {
       setSubmitting(false)
     }
@@ -153,8 +153,7 @@ export default function SlotsPage() {
       fetchData()
     } catch (err) {
       setDeleteConfirm({ isOpen: false, id: null, loading: false })
-      const errorMsg = 'Lỗi xóa: ' + (err.response?.data?.detail || err.message)
-      setError(errorMsg)
+      const errorMsg = err.message || 'Không thể xóa. Vui lòng thử lại.'
       toast.error(errorMsg)
     }
   }
@@ -163,7 +162,7 @@ export default function SlotsPage() {
 
   const bookingCountBySlot = useMemo(() => {
     return bookings.reduce((counts, b) => {
-      if (b.status !== 'cancelled') {
+      if (b.status === 'confirmed') {
         const sid = Number(b.slot_id)
         counts[sid] = (counts[sid] || 0) + 1
       }
@@ -238,6 +237,7 @@ export default function SlotsPage() {
           ...(isAdmin ? [{ key: 'actions', label: 'Hành động', width: '14%', align: 'center' }] : []),
         ]}
         loading={loading}
+        error={error}
         loadingMessage="Đang tải dữ liệu Ca tập..."
         isEmpty={slots.length === 0 || filteredSlots.length === 0}
         emptyMessage={slots.length === 0 ? 'Chưa có dữ liệu ca tập nào' : 'Không tìm thấy ca tập nào phù hợp với bộ lọc'}
@@ -379,7 +379,7 @@ export default function SlotsPage() {
       <ConfirmDialog
         isOpen={deleteConfirm.isOpen}
         title="Xóa ca tập"
-        message={`Ca tập #${deleteConfirm.id} sẽ bị xóa vĩnh viễn khỏi lịch tập. Mọi suất đặt chỗ của hội viên trong ca này sẽ bị hủy bỏ.`}
+        message={`Bạn có chắc muốn xóa ca tập #${deleteConfirm.id}? Các lượt đặt chỗ liên quan có thể ngăn thao tác này.`}
         confirmText="Xóa ca tập"
         cancelText="Giữ lại"
         variant="danger"

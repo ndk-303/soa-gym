@@ -3,6 +3,9 @@ import os
 import threading
 from typing import Annotated
 from fastapi import FastAPI, HTTPException, Depends
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette import status
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
@@ -21,6 +24,32 @@ from database import engine, SessionLocal, get_db
 from config import settings
 
 app = FastAPI(title="Class Service - Gym SOA", version="1.0.0")
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error_handler(request, exc):
+    detail = exc.detail
+    if isinstance(detail, str):
+        detail = {
+            "Not Found": "Không tìm thấy tài nguyên.",
+            "Method Not Allowed": "Phương thức không được hỗ trợ.",
+        }.get(detail, detail)
+    return JSONResponse(status_code=exc.status_code, content={"detail": detail}, headers=exc.headers)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request, exc):
+    return JSONResponse(status_code=422, content={"detail": [
+        {"loc": list(error["loc"]), "msg": "Dữ liệu không hợp lệ.", "type": error["type"]}
+        for error in exc.errors()
+    ]})
+
+
+@app.exception_handler(Exception)
+async def unexpected_error_handler(request, exc):
+    return JSONResponse(status_code=500, content={
+        "detail": "Không thể xử lý yêu cầu. Vui lòng thử lại sau."
+    })
+
 
 server_errors = Counter("gym_http_server_errors_total", "Number of HTTP 5xx responses.")
 
@@ -55,11 +84,11 @@ def _commit_with_rollback(db: Session):
     """Commit transaction safely, rolling back on SQLAlchemyError."""
     try:
         db.commit()
-    except SQLAlchemyError as exc:
+    except SQLAlchemyError:
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Database error: {str(exc)}",
+            detail="Không thể xử lý yêu cầu. Vui lòng thử lại sau.",
         )
 
 
@@ -80,7 +109,7 @@ def _check_trainer_conflict(db: Session, gym_class: GymClass, start_time: str, e
     if query.first() is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Trainer already has an active slot scheduled at this time",
+            detail="Huấn luyện viên đã có lịch dạy vào thời gian này.",
         )
 
 
@@ -120,7 +149,7 @@ async def get_all_classes(db: db_dependency):
 async def get_class(db: db_dependency, id: int):
     gym_class = db.query(GymClass).filter(GymClass.id == id).first()
     if gym_class is None:
-        raise HTTPException(status_code=404, detail="Gym Class not found")
+        raise HTTPException(status_code=404, detail="Không tìm thấy lớp học.")
     return gym_class
 
 
@@ -137,7 +166,7 @@ def create_class(db: db_dependency, class_request: GymClass_Request):
 def update_class(db: db_dependency, id: int, class_request: GymClass_Request):
     gym_class = db.query(GymClass).filter(GymClass.id == id).first()
     if gym_class is None:
-        raise HTTPException(status_code=404, detail="Gym Class not found")
+        raise HTTPException(status_code=404, detail="Không tìm thấy lớp học.")
     gym_class.name = class_request.name
     gym_class.category = class_request.category
     gym_class.trainer_id = class_request.trainer_id
@@ -152,7 +181,7 @@ def update_class(db: db_dependency, id: int, class_request: GymClass_Request):
 def delete_class(db: db_dependency, id: int):
     gym_class = db.query(GymClass).filter(GymClass.id == id).first()
     if gym_class is None:
-        raise HTTPException(status_code=404, detail="Gym Class not found")
+        raise HTTPException(status_code=404, detail="Không tìm thấy lớp học.")
     db.delete(gym_class)
     _commit_with_rollback(db)
     return {"message": "Gym Class deleted successfully"}
@@ -169,7 +198,7 @@ async def get_all_slots(db: db_dependency):
 async def get_slot(db: db_dependency, id: int):
     slot = db.query(ClassSlot).filter(ClassSlot.id == id).first()
     if slot is None:
-        raise HTTPException(status_code=404, detail="Class Slot not found")
+        raise HTTPException(status_code=404, detail="Không tìm thấy buổi tập.")
     return slot
 
 
@@ -178,11 +207,11 @@ def create_slot(db: db_dependency, slot_request: ClassSlot_Request):
     with slot_lock:
         gym_class = db.query(GymClass).filter(GymClass.id == slot_request.class_id).first()
         if gym_class is None:
-            raise HTTPException(status_code=404, detail="Gym Class not found")
+            raise HTTPException(status_code=404, detail="Không tìm thấy lớp học.")
         if slot_request.current_bookings > slot_request.max_capacity:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="current_bookings cannot exceed max_capacity",
+                detail="Số lượt đặt không được vượt quá sức chứa.",
             )
         if not slot_request.is_cancelled:
             _check_trainer_conflict(db, gym_class, slot_request.start_time)
@@ -199,14 +228,14 @@ def update_slot(db: db_dependency, id: int, slot_request: ClassSlot_Request):
     with slot_lock:
         slot = db.query(ClassSlot).filter(ClassSlot.id == id).first()
         if slot is None:
-            raise HTTPException(status_code=404, detail="Class Slot not found")
+            raise HTTPException(status_code=404, detail="Không tìm thấy buổi tập.")
         gym_class = db.query(GymClass).filter(GymClass.id == slot_request.class_id).first()
         if gym_class is None:
-            raise HTTPException(status_code=404, detail="Gym Class not found")
+            raise HTTPException(status_code=404, detail="Không tìm thấy lớp học.")
         if slot_request.max_capacity < slot_request.current_bookings:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="max_capacity cannot be less than current_bookings",
+                detail="Sức chứa không được nhỏ hơn số lượt đặt.",
             )
         if not slot_request.is_cancelled:
             _check_trainer_conflict(db, gym_class, slot_request.start_time, exclude_slot_id=id)
@@ -227,7 +256,7 @@ def delete_slot(db: db_dependency, id: int):
     with slot_lock:
         slot = db.query(ClassSlot).filter(ClassSlot.id == id).first()
         if slot is None:
-            raise HTTPException(status_code=404, detail="Class Slot not found")
+            raise HTTPException(status_code=404, detail="Không tìm thấy buổi tập.")
         db.delete(slot)
         _commit_with_rollback(db)
         return {"message": "Class Slot deleted successfully"}
@@ -239,17 +268,17 @@ def _increment_slot_bookings_tx(db: Session, id: int):
     with slot_lock:
         slot = db.query(ClassSlot).filter(ClassSlot.id == id).first()
         if slot is None:
-            raise HTTPException(status_code=404, detail="Class Slot not found")
+            raise HTTPException(status_code=404, detail="Không tìm thấy buổi tập.")
         if slot.is_cancelled:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Cannot book a cancelled slot",
+                detail="Không thể đặt buổi tập đã hủy.",
             )
         current = slot.current_bookings or 0
         if current >= slot.max_capacity:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Class slot is full",
+                detail="Buổi tập đã hết chỗ.",
             )
         slot.current_bookings = current + 1
         db.add(slot)
@@ -262,7 +291,7 @@ def _decrement_slot_bookings_tx(db: Session, id: int):
     with slot_lock:
         slot = db.query(ClassSlot).filter(ClassSlot.id == id).first()
         if slot is None:
-            raise HTTPException(status_code=404, detail="Class Slot not found")
+            raise HTTPException(status_code=404, detail="Không tìm thấy buổi tập.")
         slot.current_bookings = max(0, (slot.current_bookings or 0) - 1)
         db.add(slot)
         _commit_with_rollback(db)

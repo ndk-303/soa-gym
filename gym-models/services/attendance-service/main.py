@@ -69,16 +69,29 @@ def _verify_member_active_for_checkin(member_id: int):
     url = f"{settings.MEMBERSHIP_SERVICE_URL}/members/{member_id}"
     try:
         resp = httpx.get(url, timeout=3.0)
-    except (httpx.ConnectError, httpx.ConnectTimeout):
-        # Fallback when membership-service is offline in isolated unit tests
-        return
+    except httpx.HTTPError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Không thể kiểm tra thông tin hội viên. Vui lòng thử lại.",
+        )
 
     if resp.status_code == 404:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Hội viên không tồn tại")
     if resp.status_code != 200:
-        return
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Dịch vụ hội viên đang gặp lỗi. Vui lòng thử lại.",
+        )
 
-    member_data = resp.json()
+    try:
+        member_data = resp.json()
+        if not isinstance(member_data, dict):
+            raise ValueError("Invalid member response")
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Không thể xác minh thông tin hội viên. Vui lòng thử lại.",
+        )
     if member_data.get("status") != "active":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -170,6 +183,8 @@ def update_attendance(db: db_dependency, id: int, attendance_request: Attendance
                     status_code=status.HTTP_409_CONFLICT,
                     detail="Hội viên đang trong một phiên tập chưa kết thúc",
                 )
+            if record.status != "checked_in" or record.member_id != attendance_request.member_id:
+                _verify_member_active_for_checkin(attendance_request.member_id)
 
         record.member_id = attendance_request.member_id
         record.status = attendance_request.status

@@ -100,7 +100,7 @@ def test_unreachable_service_returns_503():
     with patch("httpx.AsyncClient.request", side_effect=httpx.ConnectError("Connection refused")):
         response = client.get("/api/users", headers=get_auth_headers())
         assert response.status_code == 503
-        assert "unavailable" in response.json()["detail"].lower()
+        assert response.json()["detail"] == "Dịch vụ tạm thời không khả dụng. Vui lòng thử lại sau."
 
 
 def test_composite_bookings_endpoint():
@@ -309,7 +309,7 @@ def test_aggregated_openapi_and_docs():
         },
     }
 
-    async def mock_fetch_json(client, url):
+    async def mock_fetch_json(client, url, *, required=True):
         if "8001/openapi.json" in url:
             return mock_user_openapi
         return None
@@ -332,3 +332,41 @@ def test_aggregated_openapi_and_docs():
     docs_res = client.get("/docs")
     assert docs_res.status_code == 200
     assert "/openapi.json" in docs_res.text
+
+
+@pytest.mark.parametrize("endpoint,failed_path", [
+    ("bookings", "/bookings"), ("bookings", "/members"),
+    ("bookings", "/class-slots"), ("bookings", "/gym-classes"),
+    ("invoices", "/invoices"), ("invoices", "/members"),
+    ("payments", "/payments"), ("payments", "/invoices"), ("payments", "/members"),
+    ("attendance", "/attendance"), ("attendance", "/members"),
+    ("classes", "/gym-classes"), ("classes", "/users"),
+    ("members", "/members"), ("members", "/users"), ("members", "/membership-plans"),
+    ("slots", "/class-slots"), ("slots", "/gym-classes"), ("slots", "/bookings"),
+])
+@pytest.mark.parametrize("failure", ["offline", "status", "invalid"])
+def test_composite_requires_all_sources(endpoint, failed_path, failure):
+    async def mock_get(self, url, **kwargs):
+        request = httpx.Request("GET", url)
+        if request.url.path == failed_path:
+            if failure == "offline":
+                raise httpx.ConnectError("secret connection details", request=request)
+            if failure == "status":
+                return httpx.Response(500, text="secret database details", request=request)
+            return httpx.Response(200, json={"unexpected": "secret"}, request=request)
+        return httpx.Response(200, json=[], request=request)
+
+    with patch("httpx.AsyncClient.get", new=mock_get):
+        response = client.get(f"/api/composite/{endpoint}", headers=get_auth_headers())
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Dịch vụ cần thiết tạm thời không khả dụng. Vui lòng thử lại sau."
+    assert "secret" not in response.text
+
+
+def test_proxy_hides_upstream_server_error():
+    response = httpx.Response(500, json={"detail": "secret database error"})
+    with patch("httpx.AsyncClient.request", new=AsyncMock(return_value=response)):
+        result = client.get("/api/users", headers=get_auth_headers())
+    assert result.status_code == 500
+    assert result.json()["detail"] == "Dịch vụ đang gặp sự cố. Vui lòng thử lại sau."
+    assert "secret" not in result.text

@@ -34,34 +34,24 @@ export default function MemberDashboard({ onTabChange, currentMember, memberLoad
   const memberId = currentMember?.id
 
   const loadData = useCallback(async () => {
-    if (!memberId) return
+    if (!memberId) {
+      setLoading(false)
+      return
+    }
     setLoading(true)
     setError(null)
     try {
-      const [plansRes, attendanceRes, invoicesRes] = await Promise.allSettled([
+      const [plansRes, attendanceRes, invoicesRes] = await Promise.all([
         plansApi.getAll(),
         attendanceApi.getAll(),
         invoicesApi.getAll(),
       ])
 
-      if (plansRes.status === 'fulfilled') {
-        setPlans(plansRes.value.data || [])
-      }
-
-      if (attendanceRes.status === 'fulfilled') {
-        const allAtt = attendanceRes.value.data || []
-        // Filter attendance for current member
-        const memberAtt = allAtt.filter((a) => String(a.member_id) === String(memberId))
-        setAttendanceRecords(memberAtt)
-      }
-
-      if (invoicesRes.status === 'fulfilled') {
-        const allInv = invoicesRes.value.data || []
-        const memberInv = allInv.filter((inv) => String(inv.member_id) === String(memberId))
-        setInvoices(memberInv)
-      }
+      setPlans(plansRes.data || [])
+      setAttendanceRecords((attendanceRes.data || []).filter((a) => String(a.member_id) === String(memberId)))
+      setInvoices((invoicesRes.data || []).filter((inv) => String(inv.member_id) === String(memberId)))
     } catch {
-      setError('Lỗi khi tải thông tin hội viên')
+      setError('Không thể tải dữ liệu hội viên. Vui lòng làm mới để thử lại.')
     } finally {
       setLoading(false)
     }
@@ -239,7 +229,7 @@ export default function MemberDashboard({ onTabChange, currentMember, memberLoad
               type="button"
               className="management-primary-button"
               onClick={handleOpenCheckIn}
-              disabled={loading || memberLoading || !currentPlan}
+              disabled={loading || memberLoading || !!error || !memberId || !currentPlan}
               title={!currentPlan ? 'Vui lòng đăng ký gói tập để check-in' : 'Điểm danh vào phòng tập'}
             >
               <i className="bi bi-geo-alt-fill"></i>
@@ -268,6 +258,8 @@ export default function MemberDashboard({ onTabChange, currentMember, memberLoad
           <div>{error}</div>
         </div>
       )}
+      {!error && memberId && (
+        <>
 
       {/* Active Session Status Banner - Harmonized with Dashboard Design System */}
       {activeSession && (
@@ -584,6 +576,8 @@ export default function MemberDashboard({ onTabChange, currentMember, memberLoad
           </button>
         </div>
       </ManagementModal>
+        </>
+      )}
     </div>
   )
 }

@@ -46,7 +46,7 @@ export default function ClassesPage() {
       setClasses(classesRes.data)
       setUsers(usersRes.data)
     } catch (err) {
-      setError(err.message || 'Lỗi khi tải danh sách lớp học')
+      setError(err.message || 'Không thể tải danh sách lớp học. Vui lòng thử lại.')
     } finally {
       setLoading(false)
     }
@@ -120,7 +120,7 @@ export default function ClassesPage() {
       handleCloseModal()
       fetchData()
     } catch (err) {
-      setFormError(err.response?.data?.detail || err.message || 'Lỗi xử lý')
+      setFormError(err.message || 'Không thể lưu dữ liệu. Vui lòng thử lại.')
     } finally {
       setSubmitting(false)
     }
@@ -140,8 +140,7 @@ export default function ClassesPage() {
       fetchData()
     } catch (err) {
       setDeleteConfirm({ isOpen: false, id: null, loading: false })
-      const errorMsg = 'Lỗi xóa: ' + (err.response?.data?.detail || err.message)
-      setError(errorMsg)
+      const errorMsg = err.message || 'Không thể xóa. Vui lòng thử lại.'
       toast.error(errorMsg)
     }
   }
@@ -214,6 +213,7 @@ export default function ClassesPage() {
           ...(isAdmin ? [{ key: 'actions', label: 'Hành động', width: '14%', align: 'center' }] : []),
         ]}
         loading={loading}
+        error={error}
         loadingMessage="Đang tải dữ liệu Lớp học..."
         isEmpty={classes.length === 0 || filteredClasses.length === 0}
         emptyMessage={classes.length === 0 ? 'Chưa có dữ liệu lớp học nào' : 'Không tìm thấy lớp học nào phù hợp với bộ lọc'}
@@ -337,7 +337,7 @@ export default function ClassesPage() {
       <ConfirmDialog
         isOpen={deleteConfirm.isOpen}
         title="Xóa lớp học"
-        message={`Lớp học #${deleteConfirm.id} và toàn bộ thông tin môn học sẽ bị xóa vĩnh viễn. Các ca tập thuộc lớp này có thể bị ảnh hưởng.`}
+        message={`Bạn có chắc muốn xóa lớp học #${deleteConfirm.id}? Các ca tập liên quan có thể ngăn thao tác này.`}
         confirmText="Xóa lớp học"
         cancelText="Giữ lại"
         variant="danger"

@@ -17,7 +17,6 @@ export default function Dashboard({ onTabChange }) {
     recentMembers: [],
     loading: true,
     error: null,
-    failedResources: 0,
   })
 
   useEffect(() => {
@@ -37,34 +36,35 @@ export default function Dashboard({ onTabChange }) {
         attendanceApi.getAll(),
       ])
 
-      const failedResources = [users, members, plans, classes, bookings, invoices, attendance]
-        .filter((result) => result.status === 'rejected').length
-
-      const invoicesData = invoices.status === 'fulfilled' ? invoices.value.data : []
-      const membersData = members.status === 'fulfilled' ? members.value.data : []
+      const results = [users, members, plans, classes, bookings, invoices, attendance]
+      const names = ['tài khoản', 'hội viên', 'gói tập', 'lớp học', 'đặt chỗ', 'hóa đơn', 'điểm danh']
+      const failedResources = results.flatMap((result, index) =>
+        result.status === 'rejected' || !Array.isArray(result.value?.data) ? [names[index]] : [],
+      )
+      const data = (result) => result.status === 'fulfilled' && Array.isArray(result.value?.data) ? result.value.data : null
+      const invoicesData = data(invoices)
+      const membersData = data(members)
 
       // Calculate paid revenue
-      const totalRevenue = invoicesData
-        .filter((inv) => inv.status === 'paid')
-        .reduce((sum, inv) => sum + (Number(inv.amount_paid) || Number(inv.amount) || 0), 0)
+      const totalRevenue = invoicesData?.filter((inv) => inv.status === 'paid')
+        .reduce((sum, inv) => sum + (Number(inv.amount_paid) || Number(inv.amount) || 0), 0) ?? null
 
       setStats({
-        usersCount: users.status === 'fulfilled' ? users.value.data.length : 0,
-        membersCount: membersData.length,
-        plansCount: plans.status === 'fulfilled' ? plans.value.data.length : 0,
-        classesCount: classes.status === 'fulfilled' ? classes.value.data.length : 0,
-        bookingsCount: bookings.status === 'fulfilled' ? bookings.value.data.length : 0,
-        invoicesCount: invoicesData.length,
-        attendanceCount: attendance.status === 'fulfilled' ? attendance.value.data.length : 0,
+        usersCount: data(users)?.length ?? null,
+        membersCount: membersData?.length ?? null,
+        plansCount: data(plans)?.length ?? null,
+        classesCount: data(classes)?.length ?? null,
+        bookingsCount: data(bookings)?.length ?? null,
+        invoicesCount: invoicesData?.length ?? null,
+        attendanceCount: data(attendance)?.length ?? null,
         totalRevenue,
-        recentInvoices: invoicesData.slice(-5).reverse(),
-        recentMembers: membersData.slice(-5).reverse(),
+        recentInvoices: invoicesData?.slice(-5).reverse() ?? null,
+        recentMembers: membersData?.slice(-5).reverse() ?? null,
         loading: false,
-        error: failedResources > 0 ? `Không thể tải ${failedResources} nguồn dữ liệu` : null,
-        failedResources,
+        error: failedResources.length ? `Không thể tải dữ liệu: ${failedResources.join(', ')}` : null,
       })
     } catch {
-      setStats((prev) => ({ ...prev, loading: false, error: 'Không thể kết nối tới Backend' }))
+      setStats((prev) => ({ ...prev, loading: false, error: 'Không thể tải dữ liệu tổng quan', recentInvoices: null, recentMembers: null, membersCount: null, totalRevenue: null, classesCount: null, attendanceCount: null }))
     }
   }
 
@@ -119,7 +119,7 @@ export default function Dashboard({ onTabChange }) {
       {stats.error && (
         <div className="dashboard-alert" role="alert">
           <i className="bi bi-exclamation-triangle"></i>
-          <div>{stats.error}. Vui lòng kiểm tra kết nối backend.</div>
+          <div>{stats.error}. Vui lòng chọn Làm mới để thử lại.</div>
         </div>
       )}
 
@@ -139,6 +139,8 @@ export default function Dashboard({ onTabChange }) {
               <div className="kpi-card-value">
                 {stats.loading ? (
                   <span className="kpi-skeleton"></span>
+                ) : c.count == null ? (
+                  <span>Không có dữ liệu</span>
                 ) : c.isCurrency ? (
                   formatVnd(c.count)
                 ) : (
@@ -170,6 +172,8 @@ export default function Dashboard({ onTabChange }) {
           <div className="dashboard-panel-body">
             {stats.loading ? (
               <div className="dashboard-empty-panel">Đang tải danh sách hóa đơn...</div>
+            ) : stats.recentInvoices === null ? (
+              <div className="dashboard-empty-panel">Không thể tải hóa đơn. Vui lòng làm mới để thử lại.</div>
             ) : stats.recentInvoices.length === 0 ? (
               <div className="dashboard-empty-panel">Chưa có giao dịch hóa đơn nào</div>
             ) : (
@@ -212,6 +216,8 @@ export default function Dashboard({ onTabChange }) {
           <div className="dashboard-panel-body">
             {stats.loading ? (
               <div className="dashboard-empty-panel">Đang tải danh sách hội viên...</div>
+            ) : stats.recentMembers === null ? (
+              <div className="dashboard-empty-panel">Không thể tải hội viên. Vui lòng làm mới để thử lại.</div>
             ) : stats.recentMembers.length === 0 ? (
               <div className="dashboard-empty-panel">Chưa có hồ sơ hội viên nào</div>
             ) : (

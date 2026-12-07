@@ -42,12 +42,18 @@ export default function TrainerAttendancePage() {
         attendanceApi.getDetailed(),
       ])
 
-      if (classesRes.status === 'fulfilled') setClasses(classesRes.value.data || [])
-      if (slotsRes.status === 'fulfilled') setSlots(slotsRes.value.data || [])
-      if (bookingsRes.status === 'fulfilled') setBookings(bookingsRes.value.data || [])
-      if (attendanceRes.status === 'fulfilled') setAttendance(attendanceRes.value.data || [])
+      const results = [classesRes, slotsRes, bookingsRes, attendanceRes]
+      const names = ['lớp học', 'ca tập', 'đặt chỗ', 'điểm danh']
+      const failed = results.flatMap((result, index) =>
+        result.status === 'rejected' || !Array.isArray(result.value?.data) ? [names[index]] : [],
+      )
+      if (failed.length) setError(`Không thể tải dữ liệu: ${failed.join(', ')}. Vui lòng làm mới để thử lại.`)
+      if (classesRes.status === 'fulfilled' && Array.isArray(classesRes.value.data)) setClasses(classesRes.value.data)
+      if (slotsRes.status === 'fulfilled' && Array.isArray(slotsRes.value.data)) setSlots(slotsRes.value.data)
+      if (bookingsRes.status === 'fulfilled' && Array.isArray(bookingsRes.value.data)) setBookings(bookingsRes.value.data)
+      if (attendanceRes.status === 'fulfilled' && Array.isArray(attendanceRes.value.data)) setAttendance(attendanceRes.value.data)
     } catch {
-      setError('Lỗi khi tải nhật ký điểm danh')
+      setError('Không thể tải nhật ký điểm danh. Vui lòng làm mới để thử lại.')
     } finally {
       setLoading(false)
     }
@@ -167,8 +173,8 @@ export default function TrainerAttendancePage() {
       toast.success('Ghi nhận điểm danh thành công!')
       setShowModal(false)
       await loadData()
-    } catch (err) {
-      setFormError(err.response?.data?.detail || 'Lỗi khi lưu thông tin điểm danh')
+    } catch {
+      setFormError('Không thể lưu thông tin điểm danh. Vui lòng thử lại.')
     } finally {
       setSubmitting(false)
     }
@@ -187,9 +193,18 @@ export default function TrainerAttendancePage() {
       })
       toast.success('Đã cập nhật trạng thái kết thúc buổi tập!')
       await loadData()
-    } catch (err) {
-      toast.error(err.response?.data?.detail || 'Lỗi khi check-out')
+    } catch {
+      toast.error('Không thể kết thúc buổi tập. Vui lòng thử lại.')
     }
+  }
+
+  if (error) {
+    return (
+      <div>
+        <ManagementHeader title="Nhật ký & Điểm danh ca tập" onRefresh={loadData} loading={loading} />
+        <div className="management-error" role="alert">{error}</div>
+      </div>
+    )
   }
 
   return (
@@ -212,13 +227,13 @@ export default function TrainerAttendancePage() {
 
       <ManagementFilterBar
         searchPlaceholder="Tìm theo tên học viên, email, ghi chú..."
-        searchValue={searchTerm}
+        searchTerm={searchTerm}
         onSearchChange={setSearchTerm}
         filterValue={statusFilter}
         onFilterChange={setStatusFilter}
         filterOptions={statusOptions}
         onReset={handleResetFilter}
-        matchCount={filteredAttendance.length}
+        filteredCount={filteredAttendance.length}
         totalCount={myAttendance.length}
       />
 

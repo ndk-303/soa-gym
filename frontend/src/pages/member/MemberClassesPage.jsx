@@ -29,19 +29,22 @@ export default function MemberClassesPage({ currentMember }) {
   const memberId = currentMember?.id
 
   const fetchData = useCallback(async () => {
-    if (!memberId) return
+    if (!memberId) {
+      setLoading(false)
+      return
+    }
     setLoading(true)
     setError(null)
     try {
-      const [classesRes, slotsRes, bookingsRes] = await Promise.allSettled([
+      const [classesRes, slotsRes, bookingsRes] = await Promise.all([
         classesApi.getAll(),
         slotsApi.getAll(),
         bookingsApi.getAll(),
       ])
 
-      const classesData = classesRes.status === 'fulfilled' ? classesRes.value.data : []
-      const slotsData = slotsRes.status === 'fulfilled' ? slotsRes.value.data : []
-      const bookingsData = bookingsRes.status === 'fulfilled' ? bookingsRes.value.data : []
+      const classesData = classesRes.data || []
+      const slotsData = slotsRes.data || []
+      const bookingsData = bookingsRes.data || []
 
       setClasses(classesData)
       setSlots(slotsData)
@@ -53,7 +56,7 @@ export default function MemberClassesPage({ currentMember }) {
       )
       setMyBookings(memberBookings)
     } catch {
-      setError('Lỗi khi tải thông tin lớp học')
+      setError('Không thể tải thông tin lớp học và đặt chỗ. Vui lòng thử lại.')
     } finally {
       setLoading(false)
     }
@@ -69,18 +72,25 @@ export default function MemberClassesPage({ currentMember }) {
     setActionError(null)
     setActionSuccess(null)
     try {
-      await bookingsApi.create({
+      const response = await bookingsApi.create({
         member_id: memberId,
         slot_id: Number(slotId),
         status: 'confirmed',
       })
-      setActionSuccess('Đặt chỗ ca tập thành công!')
-      toast.success('Đặt chỗ ca tập thành công!')
+      if (!['confirmed', 'waitlisted', 'waitlist'].includes(response.data?.status)) {
+        throw new Error('Không xác định được trạng thái đặt chỗ')
+      }
+      const message = response.data?.status === 'waitlisted' || response.data?.status === 'waitlist'
+        ? 'Ca tập đã đầy. Bạn đã được thêm vào hàng chờ.'
+        : 'Đặt chỗ ca tập thành công!'
+      setActionSuccess(message)
+      toast.success(message)
       await fetchData()
       setTimeout(() => setActionSuccess(null), 3000)
     } catch (err) {
-      const errorMsg = err.response?.data?.detail || err.message || 'Lỗi đặt chỗ ca tập'
+      const errorMsg = typeof err.response?.data?.detail === 'string' ? err.response.data.detail : 'Chưa xác định được kết quả đặt chỗ. Vui lòng kiểm tra danh sách trước khi thử lại.'
       setActionError(errorMsg)
+      await fetchData()
       toast.error(errorMsg)
       setTimeout(() => setActionError(null), 4000)
     } finally {
@@ -106,8 +116,9 @@ export default function MemberClassesPage({ currentMember }) {
       setTimeout(() => setActionSuccess(null), 3000)
     } catch (err) {
       setCancelConfirm({ isOpen: false, id: null, loading: false })
-      const errorMsg = err.response?.data?.detail || err.message || 'Lỗi hủy đặt chỗ'
+      const errorMsg = typeof err.response?.data?.detail === 'string' ? err.response.data.detail : 'Chưa xác định được kết quả hủy chỗ. Vui lòng kiểm tra danh sách trước khi thử lại.'
       setActionError(errorMsg)
+      await fetchData()
       toast.error(errorMsg)
       setTimeout(() => setActionError(null), 4000)
     }
@@ -117,14 +128,12 @@ export default function MemberClassesPage({ currentMember }) {
   const classMap = Object.fromEntries(classes.map((c) => [c.id, c]))
   const slotMap = Object.fromEntries(slots.map((s) => [s.id, s]))
 
-  // Set of slot_ids currently booked by this member
-  const bookedSlotIds = new Set(myBookings.map((b) => Number(b.slot_id)))
+  // Current non-cancelled booking for each slot.
+  const bookingBySlot = new Map(myBookings.filter((b) => b.status !== 'cancelled').map((b) => [Number(b.slot_id), b]))
 
-  // The booking service is the source of truth for occupied seats. The
-  // denormalized current_bookings value on a slot may be stale after a
-  // booking is created or cancelled.
+  // Only confirmed bookings occupy seats; waitlisted members do not.
   const bookingCountBySlot = allBookings.reduce((counts, booking) => {
-    if (booking.status !== 'cancelled') {
+    if (booking.status === 'confirmed') {
       const slotId = Number(booking.slot_id)
       counts[slotId] = (counts[slotId] || 0) + 1
     }
@@ -196,7 +205,7 @@ export default function MemberClassesPage({ currentMember }) {
 
       {loading ? (
         <LoadingSpinner message="Đang tải danh sách lớp học..." />
-      ) : activeTab === 'explore' ? (
+      ) : error || !memberId ? null : activeTab === 'explore' ? (
         /* Tab 1: Khám phá lớp học dạng Card */
         <>
           {classes.length > 0 && (
@@ -300,7 +309,7 @@ export default function MemberClassesPage({ currentMember }) {
                     ) : (
                       <div className="d-flex flex-column gap-2 mb-3">
                         {classSlots.map((s) => {
-                          const isBooked = bookedSlotIds.has(Number(s.id))
+                          const booking = bookingBySlot.get(Number(s.id))
                           const currentBookings = bookingCountBySlot[Number(s.id)] || 0
                           const isFull = currentBookings >= s.max_capacity
                           const schedule = formatSchedule(s.start_time)
@@ -320,14 +329,8 @@ export default function MemberClassesPage({ currentMember }) {
                               </div>
 
                               <div>
-                                {isBooked ? (
-                                  <span className="semantic-badge is-success">
-                                    <i className="bi bi-check2 me-1"></i> Đã đặt
-                                  </span>
-                                ) : isFull ? (
-                                  <span className="semantic-badge is-danger">
-                                    Hết chỗ
-                                  </span>
+                                {booking ? (
+                                  <StatusBadge status={booking.status} />
                                 ) : (
                                   <button
                                     type="button"
@@ -336,7 +339,7 @@ export default function MemberClassesPage({ currentMember }) {
                                     disabled={bookingSlotId === s.id}
                                     onClick={() => handleBookSlot(s.id)}
                                   >
-                                    {bookingSlotId === s.id ? 'Đang đặt...' : 'Đặt chỗ'}
+                                    {bookingSlotId === s.id ? 'Đang đặt...' : isFull ? 'Vào hàng chờ' : 'Đặt chỗ'}
                                   </button>
                                 )}
                               </div>

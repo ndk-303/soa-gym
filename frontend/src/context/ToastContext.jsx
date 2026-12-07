@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, useCallback } from 'react'
+import { displayMessage } from '../services/api'
 
 const ToastContext = createContext(null)
 
@@ -11,7 +12,7 @@ export function ToastProvider({ children }) {
 
   const addToast = useCallback((message, type = 'info', duration = 3200) => {
     const id = Date.now() + Math.random().toString(36).substring(2, 6)
-    setToasts((prev) => [...prev, { id, message, type }])
+    setToasts((prev) => [...prev, { id, message: displayMessage(message), type }])
 
     if (duration > 0) {
       setTimeout(() => {

@@ -53,7 +53,7 @@ export default function BookingsPage() {
       setSlots(slotsRes.data)
       setClasses(classesRes.data)
     } catch (err) {
-      setError(err.message || 'Lỗi khi tải danh sách đặt chỗ')
+      setError(err.message || 'Không thể tải danh sách đặt chỗ. Vui lòng thử lại.')
     } finally {
       setLoading(false)
     }
@@ -113,16 +113,16 @@ export default function BookingsPage() {
         waitlist_position: formData.waitlist_position ? Number(formData.waitlist_position) : null,
       }
       if (editingId) {
-        await bookingsApi.update(editingId, payload)
-        toast.success('Cập nhật đặt chỗ thành công')
+        const response = await bookingsApi.update(editingId, payload)
+        toast.success(response.data.status === 'waitlisted' ? 'Đặt chỗ đã được đưa vào danh sách chờ' : 'Cập nhật đặt chỗ thành công')
       } else {
-        await bookingsApi.create(payload)
-        toast.success('Thêm mới đặt chỗ thành công')
+        const response = await bookingsApi.create(payload)
+        toast.success(response.data.status === 'waitlisted' ? 'Ca tập đã đầy, đặt chỗ được đưa vào danh sách chờ' : 'Thêm mới đặt chỗ thành công')
       }
       handleCloseModal()
       fetchData()
     } catch (err) {
-      setFormError(err.response?.data?.detail || err.message || 'Lỗi xử lý')
+      setFormError(err.message || 'Không thể lưu dữ liệu. Vui lòng thử lại.')
     } finally {
       setSubmitting(false)
     }
@@ -142,8 +142,7 @@ export default function BookingsPage() {
       fetchData()
     } catch (err) {
       setDeleteConfirm({ isOpen: false, id: null, loading: false })
-      const errorMsg = 'Lỗi xóa: ' + (err.response?.data?.detail || err.message)
-      setError(errorMsg)
+      const errorMsg = err.message || 'Không thể xóa. Vui lòng thử lại.'
       toast.error(errorMsg)
     }
   }
@@ -154,7 +153,7 @@ export default function BookingsPage() {
 
   const bookingCountBySlot = useMemo(() => {
     return bookings.reduce((counts, b) => {
-      if (b.status !== 'cancelled') {
+      if (b.status === 'confirmed') {
         const sid = Number(b.slot_id)
         counts[sid] = (counts[sid] || 0) + 1
       }
@@ -165,7 +164,7 @@ export default function BookingsPage() {
   const statusOptions = [
     { value: 'all', label: 'Tất cả trạng thái' },
     { value: 'confirmed', label: 'Đã xác nhận' },
-    { value: 'waitlist', label: 'Danh sách chờ' },
+    { value: 'waitlisted', label: 'Danh sách chờ' },
     { value: 'attended', label: 'Đã tham gia' },
     { value: 'cancelled', label: 'Đã hủy' },
   ]
@@ -230,6 +229,7 @@ export default function BookingsPage() {
           ...(isAdmin ? [{ key: 'actions', label: 'Hành động', width: '15%', align: 'center' }] : []),
         ]}
         loading={loading}
+        error={error}
         loadingMessage="Đang tải dữ liệu Đặt chỗ..."
         isEmpty={bookings.length === 0 || filteredBookings.length === 0}
         emptyMessage={bookings.length === 0 ? 'Chưa có dữ liệu đặt chỗ nào' : 'Không tìm thấy đặt chỗ nào phù hợp với bộ lọc'}
@@ -338,7 +338,7 @@ export default function BookingsPage() {
                 onChange={(e) => setFormData({ ...formData, status: e.target.value })}
               >
                 <option value="confirmed">Đã xác nhận</option>
-                <option value="waitlist">Danh sách chờ (Waitlist)</option>
+                <option value="waitlisted">Danh sách chờ</option>
                 <option value="cancelled">Đã hủy</option>
               </select>
             </div>
@@ -370,7 +370,7 @@ export default function BookingsPage() {
       <ConfirmDialog
         isOpen={deleteConfirm.isOpen}
         title="Hủy lượt đặt chỗ"
-        message={`Bản ghi đặt chỗ #${deleteConfirm.id} sẽ bị hủy bỏ và suất tập này sẽ được nhường lại cho hội viên trong danh sách chờ.`}
+        message={`Bạn có chắc muốn xóa đặt chỗ #${deleteConfirm.id}? Nếu chỗ được giải phóng, hệ thống sẽ xét hội viên đang chờ.`}
         confirmText="Hủy đặt chỗ"
         cancelText="Giữ lại"
         variant="danger"

@@ -3,6 +3,9 @@ import os
 import threading
 from typing import Annotated
 from fastapi import FastAPI, HTTPException, Depends
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette import status
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -52,6 +55,32 @@ def create_access_token(user: User) -> str:
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
 
 app = FastAPI(title="User Service - Gym SOA", version="1.0.0")
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error_handler(request, exc):
+    detail = exc.detail
+    if isinstance(detail, str):
+        detail = {
+            "Not Found": "Không tìm thấy tài nguyên.",
+            "Method Not Allowed": "Phương thức không được hỗ trợ.",
+        }.get(detail, detail)
+    return JSONResponse(status_code=exc.status_code, content={"detail": detail}, headers=exc.headers)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request, exc):
+    return JSONResponse(status_code=422, content={"detail": [
+        {"loc": list(error["loc"]), "msg": "Dữ liệu không hợp lệ.", "type": error["type"]}
+        for error in exc.errors()
+    ]})
+
+
+@app.exception_handler(Exception)
+async def unexpected_error_handler(request, exc):
+    return JSONResponse(status_code=500, content={
+        "detail": "Không thể xử lý yêu cầu. Vui lòng thử lại sau."
+    })
+
 
 server_errors = Counter("gym_http_server_errors_total", "Number of HTTP 5xx responses.")
 
@@ -134,9 +163,9 @@ async def get_all_users(db: db_dependency):
 async def login(login_req: Login_Request, db: db_dependency):
     user = db.query(User).filter(User.email == login_req.email).first()
     if not user or not verify_password(login_req.password, user.password):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Email hoặc mật khẩu không đúng.")
     if not user.is_active:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Tài khoản đã bị vô hiệu hóa.")
 
     token = create_access_token(user)
     return {
@@ -155,22 +184,22 @@ async def login(login_req: Login_Request, db: db_dependency):
 async def get_user(db: db_dependency, id: int):
     user = db.query(User).filter(User.id == id).first()
     if user is None:
-        raise HTTPException(status_code=404, detail="User not found")
+        raise HTTPException(status_code=404, detail="Không tìm thấy người dùng.")
     return user
 
 
-def _commit_with_rollback(db: Session, conflict_detail: str = "Email already exists"):
+def _commit_with_rollback(db: Session, conflict_detail: str = "Email đã tồn tại."):
     """Commit the current DB transaction, mapping integrity/SQL errors to HTTP errors."""
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=conflict_detail)
-    except SQLAlchemyError as exc:
+    except SQLAlchemyError:
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Database error: {str(exc)}",
+            detail="Không thể xử lý yêu cầu. Vui lòng thử lại sau.",
         )
 
 
@@ -179,12 +208,12 @@ def create_user(db: db_dependency, user_request: User_Request):
     if not user_request.password or len(user_request.password) < 6:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Password must be at least 6 characters long.",
+            detail="Mật khẩu phải có ít nhất 6 ký tự.",
         )
     with user_lock:
         existing = db.query(User).filter(User.email == user_request.email).first()
         if existing is not None:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already exists")
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email đã tồn tại.")
 
         user_data = user_request.dict()
         user_data["password"] = hash_password(user_data["password"])
@@ -192,7 +221,7 @@ def create_user(db: db_dependency, user_request: User_Request):
             user_data["full_name"] = user_data["email"].split("@")[0]
         user_model = User(**user_data)
         db.add(user_model)
-        _commit_with_rollback(db, "Email already exists")
+        _commit_with_rollback(db, "Email đã tồn tại.")
         db.refresh(user_model)
         return user_model
 
@@ -202,7 +231,7 @@ def update_user(db: db_dependency, id: int, user_request: User_Request):
     with user_lock:
         user = db.query(User).filter(User.id == id).first()
         if user is None:
-            raise HTTPException(status_code=404, detail="User not found")
+            raise HTTPException(status_code=404, detail="Không tìm thấy người dùng.")
         if user_request.email and user_request.email != user.email:
             duplicate = (
                 db.query(User)
@@ -210,7 +239,7 @@ def update_user(db: db_dependency, id: int, user_request: User_Request):
                 .first()
             )
             if duplicate is not None:
-                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already exists")
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email đã tồn tại.")
             user.email = user_request.email
         if user_request.full_name is not None:
             user.full_name = user_request.full_name
@@ -224,7 +253,7 @@ def update_user(db: db_dependency, id: int, user_request: User_Request):
         if user_request.is_active is not None:
             user.is_active = user_request.is_active
         db.add(user)
-        _commit_with_rollback(db, "Email already exists")
+        _commit_with_rollback(db, "Email đã tồn tại.")
         db.refresh(user)
         return user
 
@@ -235,13 +264,13 @@ def update_user_role(db: db_dependency, id: int, role_update: User_Role_Update):
     if role_update.role not in valid_roles:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid role '{role_update.role}'. Allowed roles: {valid_roles}",
+            detail="Vai trò không hợp lệ. Các vai trò được phép: admin, trainer, member, user.",
         )
 
     with user_lock:
         user = db.query(User).filter(User.id == id).first()
         if user is None:
-            raise HTTPException(status_code=404, detail="User not found")
+            raise HTTPException(status_code=404, detail="Không tìm thấy người dùng.")
 
         user.role = role_update.role
         if role_update.full_name is not None and role_update.full_name.strip():
@@ -270,7 +299,7 @@ def delete_user(db: db_dependency, id: int):
     with user_lock:
         user = db.query(User).filter(User.id == id).first()
         if user is None:
-            raise HTTPException(status_code=404, detail="User not found")
+            raise HTTPException(status_code=404, detail="Không tìm thấy người dùng.")
         db.delete(user)
         _commit_with_rollback(db)
         return {"message": "User deleted successfully"}

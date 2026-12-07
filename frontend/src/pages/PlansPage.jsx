@@ -39,7 +39,7 @@ export default function PlansPage() {
       const res = await plansApi.getAll()
       setPlans(res.data)
     } catch (err) {
-      setError(err.message || 'Lỗi khi tải danh sách gói tập')
+      setError(err.message || 'Không thể tải danh sách gói tập. Vui lòng thử lại.')
     } finally {
       setLoading(false)
     }
@@ -86,13 +86,13 @@ export default function PlansPage() {
       setSubmitting(false)
       return
     }
-    if (formData.duration_days === '' || Number(formData.duration_days) < 1) {
-      setFormError('Thời hạn sử dụng gói tập phải từ 1 ngày trở lên')
+    if (formData.duration_days === '' || Number(formData.duration_days) < 1 || Number(formData.duration_days) > 365) {
+      setFormError('Thời hạn sử dụng gói tập phải từ 1 đến 365 ngày')
       setSubmitting(false)
       return
     }
-    if (formData.price === '' || Number(formData.price) < 0) {
-      setFormError('Đơn giá gói tập phải lớn hơn hoặc bằng 0 đ')
+    if (formData.price === '' || Number(formData.price) <= 0 || Number(formData.price) >= 100000000) {
+      setFormError('Giá gói tập phải lớn hơn 0 và dưới 100.000.000 đ')
       setSubmitting(false)
       return
     }
@@ -114,7 +114,7 @@ export default function PlansPage() {
       handleCloseModal()
       fetchPlans()
     } catch (err) {
-      setFormError(err.response?.data?.detail || err.message || 'Lỗi xử lý')
+      setFormError(err.message || 'Không thể lưu dữ liệu. Vui lòng thử lại.')
     } finally {
       setSubmitting(false)
     }
@@ -134,8 +134,7 @@ export default function PlansPage() {
       fetchPlans()
     } catch (err) {
       setDeleteConfirm({ isOpen: false, id: null, loading: false })
-      const errorMsg = 'Lỗi xóa: ' + (err.response?.data?.detail || err.message)
-      setError(errorMsg)
+      const errorMsg = err.message || 'Không thể xóa. Vui lòng thử lại.'
       toast.error(errorMsg)
     }
   }
@@ -205,6 +204,7 @@ export default function PlansPage() {
           { key: 'actions', label: 'Hành động', width: '16%', align: 'center' },
         ]}
         loading={loading}
+        error={error}
         loadingMessage="Đang tải dữ liệu Gói tập..."
         isEmpty={plans.length === 0 || filteredPlans.length === 0}
         emptyMessage={plans.length === 0 ? 'Chưa có dữ liệu gói tập nào' : 'Không tìm thấy gói tập nào phù hợp với bộ lọc'}
@@ -281,8 +281,9 @@ export default function PlansPage() {
                 <input
                   id="plan-price"
                   type="number"
-                  min="1000"
-                  step="1000"
+                  min="0.01"
+                  max="99999999"
+                  step="any"
                   className="form-control"
                   value={formData.price}
                   onChange={(e) => setFormData({ ...formData, price: e.target.value })}
@@ -317,7 +318,7 @@ export default function PlansPage() {
       <ConfirmDialog
         isOpen={deleteConfirm.isOpen}
         title="Xóa gói tập"
-        message={`Gói tập #${deleteConfirm.id} sẽ bị xóa khỏi danh mục mở bán. Các hội viên đang sử dụng gói này vẫn giữ nguyên quyền lợi đến hết hạn.`}
+        message={`Bạn có chắc muốn xóa gói tập #${deleteConfirm.id}? Dữ liệu liên quan có thể ngăn thao tác này.`}
         confirmText="Xóa gói tập"
         cancelText="Giữ lại"
         variant="danger"

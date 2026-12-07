@@ -217,7 +217,7 @@ def test_create_duplicate_email_returns_409(client):
     try:
         res_dup = client.post("/users", json=payload)
         assert res_dup.status_code == 409
-        assert "already exists" in res_dup.json()["detail"].lower()
+        assert res_dup.json()["detail"] == "Email đã tồn tại."
 
         res_upd_dup = client.put(f"/users/{user_id}", json={
             "email": "admin@gym.com",
@@ -228,3 +228,25 @@ def test_create_duplicate_email_returns_409(client):
         assert res_upd_dup.status_code == 409
     finally:
         client.delete(f"/users/{user_id}")
+
+
+def test_database_errors_are_safe_and_rolled_back():
+    from unittest.mock import Mock
+    from fastapi import HTTPException
+    from sqlalchemy.exc import SQLAlchemyError
+    from main import _commit_with_rollback
+
+    db = Mock()
+    db.commit.side_effect = SQLAlchemyError("secret database details")
+    with pytest.raises(HTTPException) as error:
+        _commit_with_rollback(db)
+    db.rollback.assert_called_once()
+    assert error.value.status_code == 500
+    assert error.value.detail == "Không thể xử lý yêu cầu. Vui lòng thử lại sau."
+
+
+def test_validation_error_is_safe_and_vietnamese(client):
+    response = client.get("/users/not-an-id")
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["msg"] == "Dữ liệu không hợp lệ."
+    assert "input" not in response.json()["detail"][0]

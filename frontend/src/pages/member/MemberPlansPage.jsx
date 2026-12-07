@@ -28,7 +28,7 @@ export default function MemberPlansPage({ currentMember }) {
       const allPlans = res.data || []
       setPlans(allPlans.filter((p) => p.is_active !== false))
     } catch {
-      setError('Lỗi khi tải danh mục gói tập')
+      setError('Không thể tải danh mục gói tập. Vui lòng thử lại.')
     } finally {
       setLoading(false)
     }
@@ -60,7 +60,8 @@ export default function MemberPlansPage({ currentMember }) {
       window.location.assign(res.data.payment_url)
     } catch (err) {
       const detail = err.response?.data?.detail
-      const errorMsg = (typeof detail === 'string' && detail) || err.message || 'Không thể tạo thanh toán VNPay. Vui lòng thử lại.'
+      const errorMsg = (typeof detail === 'string' && /[à-ỹ]/i.test(detail) && detail) ||
+        'Không thể tạo thanh toán VNPay. Vui lòng kiểm tra Lịch sử giao dịch trước khi thử lại để tránh thanh toán trùng.'
       setRegisterError(errorMsg)
       toast.error(errorMsg)
     } finally {
@@ -103,7 +104,7 @@ export default function MemberPlansPage({ currentMember }) {
 
       {loading ? (
         <LoadingSpinner message="Đang tải danh mục gói tập..." />
-      ) : plans.length === 0 ? (
+      ) : error ? null : plans.length === 0 ? (
         <div className="management-empty">
           <i className="bi bi-card-list"></i>
           <p>Hiện chưa có gói tập nào khả dụng</p>
