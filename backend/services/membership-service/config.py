@@ -22,6 +22,8 @@ class MembershipSettings(BaseSettings):
     MEMBERSHIP_DATABASE_URL: Optional[str] = None
     DATABASE_URL: Optional[str] = None
 
+    USER_SERVICE_URL: str = "http://127.0.0.1:8001"
+
     CORS_ORIGINS: str = "http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173"
 
     model_config = SettingsConfigDict(

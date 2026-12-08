@@ -250,3 +250,33 @@ def test_validation_error_is_safe_and_vietnamese(client):
     assert response.status_code == 422
     assert response.json()["detail"][0]["msg"] == "Dữ liệu không hợp lệ."
     assert "input" not in response.json()["detail"][0]
+
+
+def test_self_register_forces_user_role_and_returns_token(client):
+    import uuid
+    unique_email = f"selfreg.{uuid.uuid4().hex[:8]}@gym.com"
+    res = client.post(
+        "/users/register",
+        json={
+            "email": unique_email,
+            "full_name": "Self Registered",
+            "password": "password123",
+            "role": "admin",
+        },
+    )
+    assert res.status_code == 201
+    data = res.json()
+    assert data["token_type"] == "bearer"
+    assert data["access_token"]
+    assert data["user"]["role"] == "user"
+    assert data["user"]["email"] == unique_email
+    user_id = data["user"]["id"]
+
+    try:
+        dup_res = client.post(
+            "/users/register",
+            json={"email": unique_email, "full_name": "Dup", "password": "password123"},
+        )
+        assert dup_res.status_code == 409
+    finally:
+        client.delete(f"/users/{user_id}")

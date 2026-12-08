@@ -28,3 +28,9 @@ class User_Role_Update(BaseModel):
 class Login_Request(BaseModel):
     email: str
     password: str
+
+
+class Register_Request(BaseModel):
+    email: str = Field(min_length=5, max_length=100)
+    full_name: str = Field(min_length=1, max_length=100)
+    password: str = Field(min_length=6, max_length=50)

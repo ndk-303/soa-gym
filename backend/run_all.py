@@ -16,7 +16,7 @@ if hasattr(sys.stdout, "reconfigure"):
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-# Preload .env from gym-models/.env or workspace root
+# Preload .env from backend/.env or workspace root
 env_path = os.path.join(BASE_DIR, ".env")
 if os.path.exists(env_path):
     load_dotenv(dotenv_path=env_path)

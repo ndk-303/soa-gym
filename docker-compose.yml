@@ -2,7 +2,7 @@ services:
 
   user-service:
     build:
-      context: ./gym-models
+      context: ./backend
       dockerfile: services/user-service/Dockerfile
     environment:
       ENVIRONMENT: production
@@ -17,21 +17,24 @@ services:
 
   membership-service:
     build:
-      context: ./gym-models
+      context: ./backend
       dockerfile: services/membership-service/Dockerfile
     environment:
       ENVIRONMENT: production
       DATABASE_URL: sqlite:////data/membership.db
+      USER_SERVICE_URL: http://user-service:8001
     ports:
       - "127.0.0.1:8002:8002"
     volumes:
       - membership-data:/data
+    depends_on:
+      - user-service
     networks:
       - gym-network
 
   class-service:
     build:
-      context: ./gym-models
+      context: ./backend
       dockerfile: services/class-service/Dockerfile
     environment:
       ENVIRONMENT: production
@@ -45,7 +48,7 @@ services:
 
   booking-service:
     build:
-      context: ./gym-models
+      context: ./backend
       dockerfile: services/booking-service/Dockerfile
     environment:
       ENVIRONMENT: production
@@ -64,10 +67,10 @@ services:
 
   billing-service:
     build:
-      context: ./gym-models
+      context: ./backend
       dockerfile: services/billing-service/Dockerfile
     env_file:
-      - ./gym-models/.env
+      - ./backend/.env
     environment:
       ENVIRONMENT: production
       DATABASE_URL: sqlite:////data/billing.db
@@ -83,7 +86,7 @@ services:
 
   attendance-service:
     build:
-      context: ./gym-models
+      context: ./backend
       dockerfile: services/attendance-service/Dockerfile
     environment:
       ENVIRONMENT: production
@@ -100,7 +103,7 @@ services:
     
   api-gateway:
     build:
-      context: ./gym-models
+      context: ./backend
       dockerfile: api-gateway/Dockerfile
     environment:
       ENVIRONMENT: production

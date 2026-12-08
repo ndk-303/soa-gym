@@ -2,22 +2,60 @@ import { useState } from 'react'
 import { useAuth } from '../context/AuthContext'
 
 export default function LoginPage() {
-  const { login, loading, sessionExpired } = useAuth()
+  const { login, register, loading, sessionExpired } = useAuth()
+  const [mode, setMode] = useState('login') // 'login' | 'register'
+  const [fullName, setFullName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState(() => sessionExpired ? 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.' : '')
+
+  const switchMode = (nextMode) => {
+    setMode(nextMode)
+    setError('')
+    setPassword('')
+    setConfirmPassword('')
+  }
 
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
-    if (!email || !password) {
+    const cleanEmail = email.trim()
+
+    if (mode === 'register') {
+      const cleanName = fullName.trim()
+      if (!cleanName) {
+        setError('Vui lòng nhập họ và tên.')
+        return
+      }
+      if (!cleanEmail || !cleanEmail.includes('@') || !cleanEmail.includes('.')) {
+        setError('Vui lòng nhập địa chỉ email hợp lệ.')
+        return
+      }
+      if (!password || password.length < 6) {
+        setError('Mật khẩu phải có ít nhất 6 ký tự.')
+        return
+      }
+      if (password !== confirmPassword) {
+        setError('Mật khẩu xác nhận không khớp.')
+        return
+      }
+      try {
+        await register(cleanEmail, cleanName, password)
+      } catch (err) {
+        setError(err.message || 'Đăng ký không thành công. Vui lòng thử lại.')
+      }
+      return
+    }
+
+    if (!cleanEmail || !password) {
       setError('Vui lòng nhập đầy đủ Email và Mật khẩu.')
       return
     }
 
     try {
-      await login(email, password)
+      await login(cleanEmail, password)
     } catch (err) {
       setError(err.message || 'Đăng nhập không thành công. Vui lòng thử lại.')
     }
@@ -61,9 +99,24 @@ export default function LoginPage() {
         </div>
 
         <div className="p-4 pt-3">
-          <h2 className="fw-bold mb-3 text-center" style={{ fontSize: '16px', color: 'var(--text-primary)' }}>
-            Đăng nhập tài khoản
-          </h2>
+          <div className="d-flex gap-2 p-1 mb-3" style={{ background: 'var(--page-background)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-color)' }}>
+            <button
+              type="button"
+              onClick={() => switchMode('login')}
+              className={`btn btn-sm flex-fill fw-semibold border-0 ${mode === 'login' ? 'bg-white text-primary shadow-sm' : 'text-secondary'}`}
+              style={{ borderRadius: 'var(--radius-sm)', padding: '7px 12px' }}
+            >
+              Đăng nhập
+            </button>
+            <button
+              type="button"
+              onClick={() => switchMode('register')}
+              className={`btn btn-sm flex-fill fw-semibold border-0 ${mode === 'register' ? 'bg-white text-primary shadow-sm' : 'text-secondary'}`}
+              style={{ borderRadius: 'var(--radius-sm)', padding: '7px 12px' }}
+            >
+              Đăng ký tài khoản
+            </button>
+          </div>
 
           {error && (
             <div className="management-error mb-3" role="alert">
@@ -73,9 +126,32 @@ export default function LoginPage() {
           )}
 
           <form onSubmit={handleSubmit}>
+            {mode === 'register' && (
+              <div className="mb-3">
+                <label htmlFor="register-full-name" className="form-label small fw-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  Họ và tên
+                </label>
+                <div className="input-group">
+                  <span className="input-group-text bg-white border-end-0" style={{ color: 'var(--text-muted)' }}>
+                    <i className="bi bi-person"></i>
+                  </span>
+                  <input
+                    id="register-full-name"
+                    type="text"
+                    className="form-control border-start-0 ps-0"
+                    placeholder="Nguyễn Văn An"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    autoComplete="name"
+                    required
+                  />
+                </div>
+              </div>
+            )}
+
             <div className="mb-3">
               <label htmlFor="login-email" className="form-label small fw-semibold" style={{ color: 'var(--text-secondary)' }}>
-                Email đăng nhập
+                Email {mode === 'login' ? 'đăng nhập' : ''}
               </label>
               <div className="input-group">
                 <span className="input-group-text bg-white border-end-0" style={{ color: 'var(--text-muted)' }}>
@@ -94,7 +170,7 @@ export default function LoginPage() {
               </div>
             </div>
 
-            <div className="mb-4">
+            <div className={mode === 'register' ? 'mb-3' : 'mb-4'}>
               <label htmlFor="login-password" className="form-label small fw-semibold" style={{ color: 'var(--text-secondary)' }}>
                 Mật khẩu
               </label>
@@ -109,7 +185,7 @@ export default function LoginPage() {
                   placeholder="••••••••"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  autoComplete="current-password"
+                  autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
                   required
                 />
                 <button
@@ -125,6 +201,29 @@ export default function LoginPage() {
               </div>
             </div>
 
+            {mode === 'register' && (
+              <div className="mb-4">
+                <label htmlFor="register-confirm-password" className="form-label small fw-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  Xác nhận mật khẩu
+                </label>
+                <div className="input-group">
+                  <span className="input-group-text bg-white border-end-0" style={{ color: 'var(--text-muted)' }}>
+                    <i className="bi bi-shield-lock"></i>
+                  </span>
+                  <input
+                    id="register-confirm-password"
+                    type={showPassword ? 'text' : 'password'}
+                    className="form-control border-start-0 ps-0"
+                    placeholder="Nhập lại mật khẩu"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    autoComplete="new-password"
+                    required
+                  />
+                </div>
+              </div>
+            )}
+
             <button
               type="submit"
               className="management-primary-button w-100 justify-content-center py-2"
@@ -134,12 +233,12 @@ export default function LoginPage() {
               {loading ? (
                 <>
                   <span className="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
-                  Đang xác thực...
+                  {mode === 'register' ? 'Đang tạo tài khoản...' : 'Đang xác thực...'}
                 </>
               ) : (
                 <>
-                  <i className="bi bi-box-arrow-in-right me-2"></i>
-                  Đăng nhập
+                  <i className={`bi ${mode === 'register' ? 'bi-person-plus' : 'bi-box-arrow-in-right'} me-2`}></i>
+                  {mode === 'register' ? 'Tạo tài khoản & Đăng nhập' : 'Đăng nhập'}
                 </>
               )}
             </button>

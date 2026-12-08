@@ -310,7 +310,7 @@ export default function MemberClassesPage({ currentMember }) {
                       <div className="d-flex flex-column gap-2 mb-3">
                         {classSlots.map((s) => {
                           const booking = bookingBySlot.get(Number(s.id))
-                          const currentBookings = bookingCountBySlot[Number(s.id)] || 0
+                          const currentBookings = s.current_bookings ?? (bookingCountBySlot[Number(s.id)] || 0)
                           const isFull = currentBookings >= s.max_capacity
                           const schedule = formatSchedule(s.start_time)
                           const capacityPct = Math.min(100, Math.round((currentBookings / (s.max_capacity || 1)) * 100))

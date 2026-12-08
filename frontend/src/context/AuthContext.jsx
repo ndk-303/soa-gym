@@ -26,19 +26,35 @@ export function AuthProvider({ children }) {
     return () => window.removeEventListener('gym-session-expired', expireSession)
   }, [])
 
+  const applyAuthSession = (data) => {
+    const { access_token, user: userData } = data
+    localStorage.setItem('gym_token', access_token)
+    localStorage.setItem('gym_user', JSON.stringify(userData))
+    setToken(access_token)
+    setUser(userData)
+    setSessionExpired(false)
+    return userData
+  }
+
   const login = async (email, password) => {
     setLoading(true)
     try {
       const response = await authApi.login({ email, password })
-      const { access_token, user: userData } = response.data
+      return applyAuthSession(response.data)
+    } finally {
+      setLoading(false)
+    }
+  }
 
-      localStorage.setItem('gym_token', access_token)
-      localStorage.setItem('gym_user', JSON.stringify(userData))
-
-      setToken(access_token)
-      setUser(userData)
-      setSessionExpired(false)
-      return userData
+  const register = async (email, fullName, password) => {
+    setLoading(true)
+    try {
+      const response = await authApi.register({
+        email,
+        full_name: fullName,
+        password,
+      })
+      return applyAuthSession(response.data)
     } finally {
       setLoading(false)
     }
@@ -93,6 +109,7 @@ export function AuthProvider({ children }) {
         isTrainer,
         isMember,
         login,
+        register,
         logout,
         updateUserSession,
         refreshProfile,

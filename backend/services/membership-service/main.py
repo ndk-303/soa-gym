@@ -2,6 +2,7 @@ import sys
 import os
 import threading
 from typing import Annotated
+import httpx
 from fastapi import FastAPI, HTTPException, Depends
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -104,6 +105,29 @@ def _validate_plan_exists(db: Session, plan_id: int | None):
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Không tìm thấy gói hội viên.",
             )
+
+
+def _validate_user_exists(user_id: int) -> None:
+    """Ensure the linked user account exists in user-service before saving a member."""
+    url = f"{settings.USER_SERVICE_URL.rstrip('/')}/users/{user_id}"
+    try:
+        resp = httpx.get(url, timeout=3.0)
+    except httpx.HTTPError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Không thể xác minh tài khoản người dùng. Vui lòng thử lại.",
+        ) from None
+
+    if resp.status_code == 404:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Không tìm thấy tài khoản người dùng.",
+        )
+    if resp.status_code != 200:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Dịch vụ tài khoản đang gặp lỗi. Vui lòng thử lại.",
+        )
 
 
 @app.on_event("startup")
@@ -230,6 +254,7 @@ def create_member(db: db_dependency, member_request: Member_Request):
                 detail="Người dùng hoặc email này đã có hội viên.",
             )
         _validate_plan_exists(db, member_request.membership_plan_id)
+        _validate_user_exists(member_request.user_id)
 
         member_model = Member(**member_request.dict())
         db.add(member_model)
@@ -258,6 +283,8 @@ def update_member(db: db_dependency, id: int, member_request: Member_Request):
                 detail="Người dùng hoặc email này đã có hội viên.",
             )
         _validate_plan_exists(db, member_request.membership_plan_id)
+        if member_request.user_id != member.user_id:
+            _validate_user_exists(member_request.user_id)
 
         member.user_id = member_request.user_id
         member.full_name = member_request.full_name

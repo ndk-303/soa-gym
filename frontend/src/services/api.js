@@ -100,6 +100,7 @@ apiClient.interceptors.response.use(
 
 export const authApi = {
   login: (credentials) => apiClient.post('/users/login', credentials),
+  register: (data) => apiClient.post('/auth/register', data),
   getMe: () => apiClient.get('/auth/me'),
 }
 
@@ -125,6 +126,7 @@ export const membersApi = {
   getDetailed: () => apiClient.get('/composite/members'),
   getById: (id) => apiClient.get(`/members/${id}`),
   create: (data) => apiClient.post('/members', data),
+  createWithAccount: (data) => apiClient.post('/composite/members', data),
   update: (id, data) => apiClient.put(`/members/${id}`, data),
   delete: (id) => apiClient.delete(`/members/${id}`),
 }

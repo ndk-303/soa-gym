@@ -24,7 +24,7 @@ import jwt
 from pwdlib import PasswordHash
 import models
 from models import User
-from schemas import User_Request, Login_Request, User_Role_Update
+from schemas import User_Request, Login_Request, Register_Request, User_Role_Update
 from database import engine, SessionLocal, get_db
 from config import settings
 
@@ -159,6 +159,45 @@ async def get_all_users(db: db_dependency):
     return db.query(User).all()
 
 
+def _auth_response(user: User) -> dict:
+    return {
+        "access_token": create_access_token(user),
+        "token_type": "bearer",
+        "user": {
+            "id": user.id,
+            "email": user.email,
+            "full_name": user.full_name or "",
+            "role": user.role,
+            "is_active": user.is_active,
+        },
+    }
+
+
+def _create_user_record(db: Session, email: str, full_name: str, role: str, password: str, is_active: bool = True) -> User:
+    clean_email = email.strip()
+    if not password or len(password) < 6:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Mật khẩu phải có ít nhất 6 ký tự.",
+        )
+    with user_lock:
+        existing = db.query(User).filter(User.email == clean_email).first()
+        if existing is not None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email đã tồn tại.")
+
+        user_model = User(
+            email=clean_email,
+            full_name=full_name.strip() if full_name and full_name.strip() else clean_email.split("@")[0],
+            role=role,
+            password=hash_password(password),
+            is_active=is_active,
+        )
+        db.add(user_model)
+        _commit_with_rollback(db, "Email đã tồn tại.")
+        db.refresh(user_model)
+        return user_model
+
+
 @app.post("/users/login")
 async def login(login_req: Login_Request, db: db_dependency):
     user = db.query(User).filter(User.email == login_req.email).first()
@@ -167,18 +206,21 @@ async def login(login_req: Login_Request, db: db_dependency):
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Tài khoản đã bị vô hiệu hóa.")
 
-    token = create_access_token(user)
-    return {
-        "access_token": token,
-        "token_type": "bearer",
-        "user": {
-            "id": user.id,
-            "email": user.email,
-            "full_name": user.full_name or "",
-            "role": user.role,
-            "is_active": user.is_active,
-        }
-    }
+    return _auth_response(user)
+
+
+@app.post("/users/register", status_code=status.HTTP_201_CREATED)
+def register(register_req: Register_Request, db: db_dependency):
+    # Public self-registration always pins role to 'user' regardless of caller input.
+    user = _create_user_record(
+        db=db,
+        email=register_req.email,
+        full_name=register_req.full_name,
+        role="user",
+        password=register_req.password,
+        is_active=True,
+    )
+    return _auth_response(user)
 
 @app.get("/users/{id}")
 async def get_user(db: db_dependency, id: int):
@@ -205,25 +247,14 @@ def _commit_with_rollback(db: Session, conflict_detail: str = "Email đã tồn 
 
 @app.post("/users", status_code=status.HTTP_201_CREATED)
 def create_user(db: db_dependency, user_request: User_Request):
-    if not user_request.password or len(user_request.password) < 6:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Mật khẩu phải có ít nhất 6 ký tự.",
-        )
-    with user_lock:
-        existing = db.query(User).filter(User.email == user_request.email).first()
-        if existing is not None:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email đã tồn tại.")
-
-        user_data = user_request.dict()
-        user_data["password"] = hash_password(user_data["password"])
-        if not user_data.get("full_name"):
-            user_data["full_name"] = user_data["email"].split("@")[0]
-        user_model = User(**user_data)
-        db.add(user_model)
-        _commit_with_rollback(db, "Email đã tồn tại.")
-        db.refresh(user_model)
-        return user_model
+    return _create_user_record(
+        db=db,
+        email=user_request.email,
+        full_name=user_request.full_name or "",
+        role=user_request.role,
+        password=user_request.password or "",
+        is_active=user_request.is_active,
+    )
 
 
 @app.put("/users/{id}")

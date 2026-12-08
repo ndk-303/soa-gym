@@ -21,10 +21,12 @@ export default function MembersPage() {
 
   const [showModal, setShowModal] = useState(false)
   const [editingId, setEditingId] = useState(null)
+  const [createMode, setCreateMode] = useState('create') // 'create' | 'link'
   const [formData, setFormData] = useState({
     user_id: '',
     full_name: '',
     email: '',
+    password: '',
     status: 'active',
     membership_plan_id: '',
   })
@@ -56,15 +58,16 @@ export default function MembersPage() {
 
   const handleOpenAdd = () => {
     setEditingId(null)
-    const assignedUserIds = members.map((m) => m.user_id)
-    const memberUsers = users.filter((u) => u.role === 'member')
-    const availableUsers = memberUsers.filter((u) => !assignedUserIds.includes(u.id))
-    const defaultUser = availableUsers.length > 0 ? availableUsers[0] : (memberUsers[0] || null)
+    const assignedUserIds = new Set(members.map((m) => Number(m.user_id)))
+    const eligibleUsers = users.filter((u) => (u.role === 'member' || u.role === 'user') && !assignedUserIds.has(Number(u.id)))
+    const defaultUser = eligibleUsers[0] || null
 
+    setCreateMode(defaultUser ? 'link' : 'create')
     setFormData({
       user_id: defaultUser ? defaultUser.id : '',
       full_name: defaultUser?.full_name || '',
       email: defaultUser ? defaultUser.email : '',
+      password: '',
       status: 'active',
       membership_plan_id: plans.length > 0 ? plans[0].id : '',
     })
@@ -74,10 +77,12 @@ export default function MembersPage() {
 
   const handleOpenEdit = (m) => {
     setEditingId(m.id)
+    setCreateMode('link')
     setFormData({
       user_id: m.user_id,
       full_name: m.full_name,
       email: m.email,
+      password: '',
       status: m.status,
       membership_plan_id: m.membership_plan_id !== null && m.membership_plan_id !== undefined ? m.membership_plan_id : '',
     })
@@ -108,53 +113,85 @@ export default function MembersPage() {
 
     const cleanName = formData.full_name?.trim() || ''
     const cleanEmail = formData.email?.trim() || ''
+    const isOneStepCreate = !editingId && createMode === 'create'
 
-    if (!formData.user_id) {
-      setFormError('Vui lòng chọn tài khoản người dùng liên kết với hội viên')
-      setSubmitting(false)
-      return
-    }
-    const selectedUser = users.find((u) => u.id === Number(formData.user_id))
-    if (selectedUser && selectedUser.role !== 'member') {
-      setFormError(`Tài khoản ${selectedUser.email} có vai trò là '${selectedUser.role}'. Chỉ tài khoản vai trò 'member' mới có thể tạo hồ sơ hội viên.`)
-      setSubmitting(false)
-      return
-    }
-    if (!cleanName) {
-      setFormError('Vui lòng nhập họ và tên của hội viên')
-      setSubmitting(false)
-      return
-    }
-    if (!cleanEmail || !cleanEmail.includes('@') || !cleanEmail.includes('.')) {
-      setFormError('Vui lòng nhập địa chỉ email hợp lệ (ví dụ: hoivien@gym.com)')
-      setSubmitting(false)
-      return
+    if (isOneStepCreate) {
+      if (!cleanName) {
+        setFormError('Vui lòng nhập họ và tên của hội viên')
+        setSubmitting(false)
+        return
+      }
+      if (!cleanEmail || !cleanEmail.includes('@') || !cleanEmail.includes('.')) {
+        setFormError('Vui lòng nhập địa chỉ email hợp lệ (ví dụ: hoivien@gym.com)')
+        setSubmitting(false)
+        return
+      }
+      if (!formData.password || formData.password.length < 6) {
+        setFormError('Mật khẩu khởi tạo phải có ít nhất 6 ký tự')
+        setSubmitting(false)
+        return
+      }
+    } else {
+      if (!formData.user_id) {
+        setFormError('Vui lòng chọn tài khoản người dùng liên kết với hội viên')
+        setSubmitting(false)
+        return
+      }
+      const selectedUser = users.find((u) => u.id === Number(formData.user_id))
+      if (selectedUser && selectedUser.role !== 'member' && selectedUser.role !== 'user') {
+        setFormError(`Tài khoản ${selectedUser.email} có vai trò là '${selectedUser.role}'. Chỉ tài khoản vai trò 'member' hoặc 'user' mới có thể tạo hồ sơ hội viên.`)
+        setSubmitting(false)
+        return
+      }
+      if (!cleanName) {
+        setFormError('Vui lòng nhập họ và tên của hội viên')
+        setSubmitting(false)
+        return
+      }
+      if (!cleanEmail || !cleanEmail.includes('@') || !cleanEmail.includes('.')) {
+        setFormError('Vui lòng nhập địa chỉ email hợp lệ (ví dụ: hoivien@gym.com)')
+        setSubmitting(false)
+        return
+      }
     }
 
     try {
-      const payload = {
-        user_id: Number(formData.user_id),
-        full_name: cleanName,
-        email: cleanEmail,
-        status: formData.status,
-        membership_plan_id: formData.membership_plan_id ? Number(formData.membership_plan_id) : null,
-      }
-      if (editingId) {
-        await membersApi.update(editingId, payload)
-        toast.success('Cập nhật thông tin hội viên thành công')
+      const planId = formData.membership_plan_id ? Number(formData.membership_plan_id) : null
+      if (isOneStepCreate) {
+        await membersApi.createWithAccount({
+          email: cleanEmail,
+          full_name: cleanName,
+          password: formData.password,
+          status: formData.status,
+          membership_plan_id: planId,
+          role: 'member',
+        })
+        toast.success('Đã tạo tài khoản và hồ sơ hội viên thành công')
       } else {
-        await membersApi.create(payload)
-        toast.success('Thêm mới hội viên thành công')
-      }
+        const payload = {
+          user_id: Number(formData.user_id),
+          full_name: cleanName,
+          email: cleanEmail,
+          status: formData.status,
+          membership_plan_id: planId,
+        }
+        if (editingId) {
+          await membersApi.update(editingId, payload)
+          toast.success('Cập nhật thông tin hội viên thành công')
+        } else {
+          await membersApi.create(payload)
+          toast.success('Thêm mới hội viên thành công')
+        }
 
-      // If a membership plan was assigned, upgrade linked user role to 'member' if currently 'user'
-      if (payload.membership_plan_id && payload.user_id) {
-        const linkedUser = users.find((u) => Number(u.id) === Number(payload.user_id))
-        if (linkedUser && linkedUser.role === 'user') {
-          try {
-            await usersApi.updateRole(payload.user_id, 'member')
-          } catch (roleErr) {
-            console.warn('Could not upgrade user role to member:', roleErr)
+        // If a membership plan was assigned, upgrade linked user role to 'member' if currently 'user'
+        if (payload.membership_plan_id && payload.user_id) {
+          const linkedUser = users.find((u) => Number(u.id) === Number(payload.user_id))
+          if (linkedUser && linkedUser.role === 'user') {
+            try {
+              await usersApi.updateRole(payload.user_id, 'member')
+            } catch (roleErr) {
+              console.warn('Could not upgrade user role to member:', roleErr)
+            }
           }
         }
       }
@@ -318,34 +355,71 @@ export default function MembersPage() {
               </div>
             )}
 
-            <div className="mb-3">
-              <label htmlFor="member-user-id" className="form-label small fw-bold">Chọn Tài khoản User liên kết</label>
-              <select
-                id="member-user-id"
-                className="form-select"
-                value={formData.user_id}
-                onChange={(e) => handleUserSelect(e.target.value)}
-                required
-              >
-                <option value="">-- Chọn tài khoản User (chỉ áp dụng cho tài khoản Hội viên) --</option>
-                {users.map((u) => {
-                  const isMemberRole = u.role === 'member'
-                  const isAssigned = members.some((m) => m.user_id === u.id && m.id !== editingId)
-                  const isDisabled = !isMemberRole || isAssigned
-                  let statusNote = ''
-                  if (!isMemberRole) {
-                    statusNote = `- [Vai trò ${u.role}: Không thể tạo hồ sơ hội viên]`
-                  } else if (isAssigned) {
-                    statusNote = '- [Đã có hồ sơ]'
-                  }
-                  return (
-                    <option key={u.id} value={u.id} disabled={isDisabled}>
-                      {u.full_name ? `${u.full_name} (${u.email})` : u.email} [{u.role}] {statusNote}
-                    </option>
-                  )
-                })}
-              </select>
-            </div>
+            {!editingId && (
+              <div className="d-flex gap-2 p-1 mb-3" style={{ background: 'var(--page-background)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-color)' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreateMode('create')
+                    setFormError(null)
+                    setFormData((prev) => ({ ...prev, user_id: '', full_name: '', email: '', password: '' }))
+                  }}
+                  className={`btn btn-sm flex-fill fw-semibold border-0 ${createMode === 'create' ? 'bg-white text-primary shadow-sm' : 'text-secondary'}`}
+                >
+                  Tạo tài khoản mới
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreateMode('link')
+                    setFormError(null)
+                    const assignedIds = new Set(members.map((m) => Number(m.user_id)))
+                    const firstAvailable = users.find((u) => (u.role === 'member' || u.role === 'user') && !assignedIds.has(Number(u.id)))
+                    setFormData((prev) => ({
+                      ...prev,
+                      user_id: firstAvailable ? firstAvailable.id : '',
+                      full_name: firstAvailable?.full_name || '',
+                      email: firstAvailable?.email || '',
+                      password: '',
+                    }))
+                  }}
+                  className={`btn btn-sm flex-fill fw-semibold border-0 ${createMode === 'link' ? 'bg-white text-primary shadow-sm' : 'text-secondary'}`}
+                >
+                  Liên kết tài khoản có sẵn
+                </button>
+              </div>
+            )}
+
+            {(editingId || createMode === 'link') && (
+              <div className="mb-3">
+                <label htmlFor="member-user-id" className="form-label small fw-bold">Chọn Tài khoản User liên kết</label>
+                <select
+                  id="member-user-id"
+                  className="form-select"
+                  value={formData.user_id}
+                  onChange={(e) => handleUserSelect(e.target.value)}
+                  required
+                >
+                  <option value="">-- Chọn tài khoản User (member / user) --</option>
+                  {users.map((u) => {
+                    const isEligibleRole = u.role === 'member' || u.role === 'user'
+                    const isAssigned = members.some((m) => m.user_id === u.id && m.id !== editingId)
+                    const isDisabled = !isEligibleRole || isAssigned
+                    let statusNote = ''
+                    if (!isEligibleRole) {
+                      statusNote = `- [Vai trò ${u.role}: Không thể tạo hồ sơ hội viên]`
+                    } else if (isAssigned) {
+                      statusNote = '- [Đã có hồ sơ]'
+                    }
+                    return (
+                      <option key={u.id} value={u.id} disabled={isDisabled}>
+                        {u.full_name ? `${u.full_name} (${u.email})` : u.email} [{u.role}] {statusNote}
+                      </option>
+                    )
+                  })}
+                </select>
+              </div>
+            )}
 
             <div className="mb-3">
               <label htmlFor="member-full-name" className="form-label small fw-bold">Họ và Tên Hội viên</label>
@@ -361,7 +435,7 @@ export default function MembersPage() {
             </div>
 
             <div className="mb-3">
-              <label htmlFor="member-email" className="form-label small fw-bold">Email liên lạc</label>
+              <label htmlFor="member-email" className="form-label small fw-bold">Email {createMode === 'create' && !editingId ? 'đăng nhập & liên lạc' : 'liên lạc'}</label>
               <input
                 id="member-email"
                 type="email"
@@ -371,6 +445,22 @@ export default function MembersPage() {
                 required
               />
             </div>
+
+            {!editingId && createMode === 'create' && (
+              <div className="mb-3">
+                <label htmlFor="member-password" className="form-label small fw-bold">Mật khẩu khởi tạo</label>
+                <input
+                  id="member-password"
+                  type="password"
+                  className="form-control"
+                  value={formData.password}
+                  onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                  required
+                  minLength={6}
+                  placeholder="Tối thiểu 6 ký tự"
+                />
+              </div>
+            )}
 
             <div className="mb-3">
               <label htmlFor="member-plan-id" className="form-label small fw-bold">Chọn Gói tập</label>
