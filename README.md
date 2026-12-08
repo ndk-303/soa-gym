@@ -2,13 +2,23 @@
 
 FastAPI, SQLite và React. Backend nằm trong `backend/`, giao diện nằm trong `frontend/`.
 
+## Tài khoản demo
+
+| Vai trò | Email | Mật khẩu |
+| --- | --- | --- |
+| Quản trị viên | `admin@gym.com` | `password123` |
+| Huấn luyện viên | `trainer@gym.com` | `password123` |
+| Hội viên | `member@gym.com` | `password123` |
+
+Để tạo các tài khoản này, đặt `SEED_DEMO_DATA=true` trong `backend/.env` trước khi khởi động backend với cơ sở dữ liệu mới. Chỉ dùng các tài khoản này trong môi trường demo.
+
 ## Khởi chạy
 
 Sao chép `backend/.env.example` thành `backend/.env`. Khi khởi động, backend tự tạo bảng trong database SQLite riêng tại `backend/gym_monolith.db`. Nếu muốn lưu ở đường dẫn khác, đặt `MONOLITH_DATABASE_URL` trong file cấu hình này.
 
 Với database mới, chọn một cách khởi tạo.
 
-- Để chạy demo, đặt `SEED_DEMO_DATA=true`. Bộ seed của monolith tạo tài khoản, gói tập, lớp, lịch tập và dữ liệu giao dịch mẫu. Ba tài khoản `admin@gym.com`, `trainer@gym.com` và `member@gym.com` cùng dùng mật khẩu `password123`. Chỉ dùng các tài khoản này cho môi trường demo.
+- Để chạy demo, đặt `SEED_DEMO_DATA=true`. Backend tạo các tài khoản demo ở trên cùng gói tập, lớp, lịch tập và dữ liệu giao dịch mẫu.
 - Để bắt đầu với dữ liệu nghiệp vụ trống, điền `BOOTSTRAP_ADMIN_EMAIL` và `BOOTSTRAP_ADMIN_PASSWORD` có ít nhất 12 ký tự. Có thể bỏ hai biến bootstrap sau khi tài khoản đã được tạo. Khi đặt `ENVIRONMENT=production`, dùng `JWT_SECRET_KEY` riêng có ít nhất 32 ký tự và giữ `SEED_DEMO_DATA=false`.
 
 ```bash
