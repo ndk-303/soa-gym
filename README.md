@@ -2,6 +2,22 @@
 
 Hệ thống quản lý phòng tập, từ tài khoản và gói hội viên đến lớp tập, đặt chỗ, điểm danh và thanh toán.
 
+## Bản triển khai
+
+[Mở ứng dụng SOA Gym Management](https://gym.imkhoa.io.vn/)
+
+## Tài khoản dùng thử
+
+Hệ thống tạo sẵn ba tài khoản sau khi khởi động với cơ sở dữ liệu người dùng trống.
+
+| Vai trò | Email | Mật khẩu |
+| --- | --- | --- |
+| Quản trị viên | `admin@gym.com` | `password123` |
+| Huấn luyện viên | `trainer.nam@gym.com` | `password123` |
+| Hội viên | `member.an@gym.com` | `password123` |
+
+## Cấu trúc dự án
+
 - `backend/` chứa API Gateway và 6 microservice dùng FastAPI và SQLite.
 - `frontend/` chứa giao diện React, Vite và Bootstrap.
 - `monitoring/` chứa cấu hình Prometheus và Grafana.
