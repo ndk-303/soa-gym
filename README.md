@@ -1,10 +1,10 @@
 # Gym Management
 
-FastAPI, SQLite và React. Backend nằm trong `gym-monolith/`, giao diện nằm trong `frontend/`.
+FastAPI, SQLite và React. Backend nằm trong `backend/`, giao diện nằm trong `frontend/`.
 
 ## Khởi chạy
 
-Sao chép `gym-monolith/.env.example` thành `gym-monolith/.env`. Khi khởi động, backend tự tạo bảng trong database SQLite riêng tại `gym-monolith/gym_monolith.db`. Nếu muốn lưu ở đường dẫn khác, đặt `MONOLITH_DATABASE_URL` trong file cấu hình này.
+Sao chép `backend/.env.example` thành `backend/.env`. Khi khởi động, backend tự tạo bảng trong database SQLite riêng tại `backend/gym_monolith.db`. Nếu muốn lưu ở đường dẫn khác, đặt `MONOLITH_DATABASE_URL` trong file cấu hình này.
 
 Với database mới, chọn một cách khởi tạo.
 
@@ -12,7 +12,7 @@ Với database mới, chọn một cách khởi tạo.
 - Để bắt đầu với dữ liệu nghiệp vụ trống, điền `BOOTSTRAP_ADMIN_EMAIL` và `BOOTSTRAP_ADMIN_PASSWORD` có ít nhất 12 ký tự. Có thể bỏ hai biến bootstrap sau khi tài khoản đã được tạo. Khi đặt `ENVIRONMENT=production`, dùng `JWT_SECRET_KEY` riêng có ít nhất 32 ký tự và giữ `SEED_DEMO_DATA=false`.
 
 ```bash
-cd gym-monolith
+cd backend
 python -m pip install -r requirements.txt
 python -m uvicorn main:app --reload --port 8000
 ```
@@ -27,7 +27,7 @@ npm run dev
 
 Giao diện chạy tại `http://localhost:5173`. Vite chuyển request `/api` đến backend. API có Swagger tại `http://127.0.0.1:8000/docs` và kiểm tra trạng thái tại `/health`.
 
-Chạy kiểm thử backend từ thư mục gốc bằng `python -m pytest gym-monolith`.
+Chạy kiểm thử backend từ thư mục gốc bằng `python -m pytest backend`.
 
 ## VNPay
 

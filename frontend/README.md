@@ -1,6 +1,6 @@
 # SOA Gym Center - Frontend (React + Bootstrap)
 
-Giao diện quản lý phòng tập Gym kết nối với backend FastAPI trong `gym-monolith`.
+Giao diện quản lý phòng tập Gym kết nối với backend FastAPI trong `backend`.
 
 ## 🚀 Công nghệ sử dụng
 - **React 19**
@@ -43,7 +43,7 @@ frontend/
 
 ### 1. Khởi động Backend trước:
 ```bash
-cd gym-monolith
+cd backend
 python -m pip install -r requirements.txt
 python -m uvicorn main:app --reload --port 8000
 ```
